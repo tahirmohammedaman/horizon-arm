@@ -1,0 +1,19 @@
+[project]
+name = "horizon-arm"
+version = "0.1.0"
+description = "Concept CAD for a 3D-printed SCARA arm that plays chess"
+requires-python = ">=3.13,<3.15"
+dependencies = [
+    "build123d==0.13.0",
+    "ocp-vscode==4.2.0",
+]
+
+[dependency-groups]
+dev = [
+    "ocp-viewer>=1.2.0",
+    "ruff>=0.17.3",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["cad"]
