@@ -9,6 +9,7 @@ uv run video/make.py stills     # one frame per shot -> video/build/stills.jpg  
 uv run video/make.py preview    # 960x540 film      -> video/build/preview.mp4 (~20 min)
 uv run video/make.py final      # 1920x1080 film    -> video/out/horizon-arm.mp4 (hours)
 uv run video/make.py edit --quality final   # re-cut only (text or music changed)
+uv run video/make.py pack       # zip to render on another machine with only Blender
 ```
 
 Options: `--frames A-B` renders part of the film, `--at 400,1200` picks still
@@ -45,8 +46,8 @@ cad/*.py ──► export_scene.py ──► build/scene/meshes.npz   every part
   `blender/look.py` holds the look: materials by palette colour (with faint
   print layer lines in close-ups), the dark cyclorama with its orange horizon,
   the light rig, and the compositor (bloom, lens dispersion, vignette).
-- **`titles.py`** (uv, Pillow): the text as transparent PNG frames (Adwaita Sans,
-  an Inter derivative; any sans works, see `FONT_NAME`).
+- **`titles.py`** (uv, Pillow): the text as transparent PNG frames, in Adwaita Sans
+  (an Inter derivative, bundled in `fonts/` under the SIL OFL).
 - **`blender/edit.py`** (Blender sequencer): frames + titles + music, a fade to
   black, H.264 MP4.
 
@@ -83,6 +84,20 @@ scene, open `video/build/horizon-arm.blend` in Blender (written by every render)
 - New CAD parts appear automatically. A part's material comes from its palette
   colour (`SURFACES` in `look.py`); accent parts glow, and the ones named
   "light ..." glow brighter.
+
+## Rendering on another machine
+
+`uv run video/make.py pack` writes `video/out/horizon-arm-film.zip`: the exported
+scene and motion, the final titles, the Blender scripts, the music (if any) and
+two launchers. The other machine needs **only Blender 5.x**: unzip, then run
+`render.bat` (Windows) or `./render.sh` (Linux). It renders the 1800 final
+frames (resumable) and cuts `horizon-arm.mp4` next to the launchers. The pack's
+`README.txt` covers picking the NVIDIA GPU on a hybrid-graphics laptop.
+
+Re-make the pack after any CAD or storyboard change; it is a snapshot. The
+full repo also works there (`uv sync`, then `make.py final`), since `make.py`
+finds Blender on PATH, in `BLENDER`, or under Program Files on Windows, and the
+title font ships in `video/fonts/` (SIL OFL, see `OFL.txt`).
 
 ## Running it here (Fedora Silverblue)
 

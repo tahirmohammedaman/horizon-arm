@@ -4,6 +4,7 @@
     uv run video/make.py preview            # 960x540 film -> video/build/preview.mp4
     uv run video/make.py final              # 1920x1080 film -> video/out/horizon-arm.mp4
     uv run video/make.py edit [--quality final]   # re-cut only: titles or music changed
+    uv run video/make.py pack               # zip for rendering elsewhere with only Blender
 
 Options:
     --frames A-B     render only these frames (1-based); the cut needs them all
@@ -28,6 +29,7 @@ import shutil
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -49,8 +51,26 @@ def run(cmd, what):
     print(f"--- {what}: {time.time() - t:.0f} s", flush=True)
 
 
+def blender_command() -> list[str]:
+    """BLENDER if set (a path, or a command such as "flatpak run org.blender.Blender"),
+    else `blender` on PATH, else the newest standard Windows install."""
+    env = os.environ.get("BLENDER")
+    if env:
+        return [env] if Path(env).exists() else shlex.split(env)
+    if shutil.which("blender"):
+        return ["blender"]
+    found = sorted(
+        Path(os.environ.get("ProgramFiles", "C:/Program Files")).glob(
+            "Blender Foundation/Blender*/blender.exe"
+        )
+    )
+    if found:
+        return [str(found[-1])]
+    raise SystemExit("Blender not found: put it on PATH or set BLENDER to its path")
+
+
 def blender(script, *options):
-    exe = shlex.split(os.environ.get("BLENDER", "blender"))
+    exe = blender_command()
     return [
         *exe,
         "-b",
@@ -121,11 +141,46 @@ def cut(quality, a):
     print(f"film: {out.relative_to(HERE.parent)}")
 
 
+def pack(a):
+    """video/out/horizon-arm-film.zip: scene, final titles, Blender scripts, launchers.
+    The layout mirrors the repo, so the scripts run unchanged."""
+    out = HERE / "out" / "horizon-arm-film.zip"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    root = "horizon-arm-film"
+    files = {f"{root}/{f.name}": f for f in (HERE / "pack").iterdir()}
+    for f in (HERE / "blender").glob("*.py"):
+        files[f"{root}/video/blender/{f.name}"] = f
+    for f in (BUILD / "scene").iterdir():
+        files[f"{root}/video/build/scene/{f.name}"] = f
+    for f in (BUILD / "titles" / "final").rglob("*"):
+        if f.is_file():
+            files[
+                f"{root}/video/build/titles/final/{f.relative_to(BUILD / 'titles' / 'final').as_posix()}"
+            ] = f
+    track = music(a)
+    if track:
+        files[f"{root}/video/music/{Path(track).name}"] = Path(track)
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, f in sorted(files.items()):
+            info = zipfile.ZipInfo.from_file(f, name)
+            if f.suffix == ".sh":
+                info.external_attr = 0o755 << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, f.read_bytes())
+        z.writestr(
+            f"{root}/video/music/README.txt",
+            "Put the soundtrack here (mp3, wav, flac, ogg, m4a, aac).\n",
+        )
+    print(
+        f"pack: {out.relative_to(HERE.parent)} ({out.stat().st_size / 1e6:.0f} MB, music: {track or 'none'})"
+    )
+
+
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument("command", choices=("stills", "preview", "final", "edit", "export"))
+    p.add_argument("command", choices=("stills", "preview", "final", "edit", "export", "pack"))
     p.add_argument("--quality", choices=("preview", "final"), default="preview")
     p.add_argument("--frames")
     p.add_argument("--at")
@@ -142,6 +197,11 @@ def main():
     if not a.skip_export or not (BUILD / "scene" / "scene.json").exists():
         run([*py, str(HERE / "export_scene.py")], "export CAD")
     if a.command == "export":
+        return
+
+    if a.command == "pack":
+        run([*py, str(HERE / "titles.py"), "--quality", "final"], "titles")
+        pack(a)
         return
 
     if a.command == "stills":

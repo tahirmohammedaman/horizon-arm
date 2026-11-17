@@ -20,14 +20,18 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 HERE = Path(__file__).resolve().parent
 BUILD = HERE / "build"
-FONT_NAME = "Adwaita Sans"  # Inter-based; any sans works, see font_file()
-FALLBACKS = ("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",)
+FONT = HERE / "fonts" / "AdwaitaSans-Regular.ttf"  # Inter-based, OFL (fonts/OFL.txt)
+FONT_NAME = "Adwaita Sans"  # used if FONT is missing; any sans works
+FALLBACKS = ("/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf", "C:/Windows/Fonts/segoeui.ttf")
 WHITE = (245, 245, 242)
-GREY = (176, 180, 186)
+GREY = (222, 224, 228)
 ORANGE = (255, 106, 19)  # config.ACCENT
 
 
 def font_file() -> str:
+    """The bundled font (same titles on every machine), else the system's FONT_NAME."""
+    if FONT.exists():
+        return str(FONT)
     try:
         path = subprocess.run(
             ["fc-match", "-f", "%{file}", FONT_NAME], capture_output=True, text=True, check=True
@@ -146,7 +150,7 @@ def shadowed(layer, s):
     """A soft dark halo under the text keeps it readable on bright frames."""
     alpha = layer.getchannel("A").filter(ImageFilter.GaussianBlur(14 * s))
     shadow = Image.new("RGBA", layer.size, (0, 0, 0, 0))
-    shadow.putalpha(alpha.point(lambda v: v * 0.45))
+    shadow.putalpha(alpha.point(lambda v: v * 0.7))
     return Image.alpha_composite(shadow, layer)
 
 

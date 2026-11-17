@@ -364,6 +364,9 @@ def main():
     if a.frames:
         lo, hi = (int(x) for x in a.frames.split("-"))
         scene.frame_start, scene.frame_end = lo, hi
+    for stub in out.glob("[0-9][0-9][0-9][0-9].png"):
+        if stub.stat().st_size == 0:  # placeholder of a frame cut short by a stop
+            stub.unlink()
     scene.render.filepath = str(out / "####")
     scene.render.use_overwrite = False  # re-running resumes where it stopped
     scene.render.use_placeholder = True

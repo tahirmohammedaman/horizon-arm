@@ -58,6 +58,32 @@ These decide numbers the CAD currently assumes. Each needs only a few parts.
 8. Spine foot and deck fixings; how the lamp bracket clamps the extrusion.
 9. A printable tolerance test piece for the bearing and belt fits.
 
+## Launch film (`video/`)
+
+Phase 1 is done (2026-11-17): the whole pipeline from CAD to MP4, with all twelve
+shots, the titles and the capture move. How it works and how to change it:
+`video/README.md`.
+
+- Preview: `uv run video/make.py preview` renders 960x540 in about 20 minutes on
+  this laptop's iGPU (0.6 s a frame), then cuts it in about 25 s.
+- The final render goes to the RTX 4060 laptop: `uv run video/make.py pack`, then
+  copy `video/out/horizon-arm-film.zip` over, unzip it, and run `render.bat`
+  (or `render.sh`). Only Blender 5.x is needed there. A final frame took about
+  4 s here, so expect well under an hour on the 4060.
+
+Phase 2:
+
+1. Render the final on the 4060 and watch it at full size. Look for: the
+   orange glow level, the explode shot (busy mid-flight; tune EXPLODE and the
+   stagger), the framing of game_take (plinth fills the right of the frame) and
+   game_eye (the pod blurs past at the left).
+2. Music: drop the track in `video/music/` (or the pack's), then re-cut
+   (`make.py edit --quality final`, or re-run the launcher). Nudge shot durations
+   onto the beat in `storyboard.py`.
+3. A vision HUD on the robot's-eye shot (detected crowns, the square grid, the
+   move arrow), drawn by `titles.py` from the real camera position and FOV.
+4. Optional: a 9:16 social cut, a few Cycles hero stills, the human's reply.
+
 ## Later: software
 
 - Motion: joint-space moves, lift → travel → lower, smooth acceleration, a path
