@@ -3,7 +3,7 @@
 Every piece is a classic turned body that ends in the same three things:
 
 - a collar, whose outline differs per piece. Seen from straight above, the
-  camera reads it: small disc = pawn, square with battlements = rook, teardrop
+  camera reads it: small disc = pawn, disc with four battlements = rook, teardrop
   = knight, slotted disc = bishop, eight-point coronet = queen, cross = king.
 - a crown: a short 18 mm cylinder, identical on all 32 pieces. The nose's
   skirt funnels onto it and centres the piece every time it is picked up.
@@ -59,12 +59,12 @@ def collar_outline(kind: str):
     if kind == "P":
         return Circle(10.5)
     if kind == "R":
-        square = RectangleRounded(23, 23, 2)
+        tower = Circle(12.5)
         for a in (0, 90, 180, 270):
-            square -= Rot(Z=a) * Pos(11.5, 0) * Rectangle(5, 6)
-        return square
+            tower -= Rot(Z=a) * Pos(12.5, 0) * Rectangle(6, 6)
+        return tower
     if kind == "N":
-        return make_hull(Circle(11).edges() + (Pos(14, 0) * Circle(4.5)).edges())
+        return make_hull(Circle(11).edges() + (Pos(13.5, 0) * Circle(4.5)).edges())
     if kind == "B":
         return Circle(12.5) - Rot(Z=45) * Pos(11, 0) * Rectangle(7, 3.2)
     if kind == "Q":
@@ -86,11 +86,23 @@ def body(kind: str):
     points += [(top_r, collar_z), (0, collar_z)] if kind != "N" else [(0, points[-1][1])]
     solid = revolve(Plane.XZ * make_face(Polyline(*points, close=True)), Axis.Z)
 
-    if kind == "N":  # horse head: side silhouette, snout toward +X
-        zs = [0.36, 0.36, 0.62, 0.82, 1.0, 1.0, 0.7]
-        xs = [-0.68, 0.5, 1.12, 1.12, 0.62, -0.5, -0.82]
-        side = Polyline(*[(x * r, z * collar_z) for x, z in zip(xs, zs)], close=True)
-        solid += extrude(Plane.XZ * make_face(side), 0.4 * r, both=True)
+    if kind == "N":  # horse head: side silhouette as (forward, up), snout toward +X
+        head = [
+            (-0.72, 0.38),  # back of the neck, at the base
+            (-0.9, 0.72),
+            (-0.72, 1.0),  # poll
+            (0.5, 1.0),  # forehead, under the collar
+            (0.95, 0.86),
+            (1.3, 0.66),  # nose
+            (1.24, 0.55),  # mouth
+            (0.78, 0.54),  # jaw
+            (0.5, 0.64),  # throat
+            (0.62, 0.38),  # chest
+        ]
+        side = Polyline(*[(x * r, z * collar_z) for x, z in head], close=True)
+        horse = extrude(Plane.XZ * make_face(side), 0.4 * r, both=True)
+        eye = Pos(0.72 * r, 0, 0.8 * collar_z) * Rot(X=90) * Cylinder(0.1 * r, 3 * r)
+        solid += horse - eye
 
     collar = Pos(0, 0, collar_z) * extrude(collar_outline(kind), C.COLLAR_T)
     crown = Pos(0, 0, crown_z) * Cylinder(CROWN_R, C.CROWN_H - C.CAP_T, align=BOTTOM)

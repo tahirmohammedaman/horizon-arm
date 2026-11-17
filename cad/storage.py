@@ -36,9 +36,9 @@ from kinematics import fan_targets, rail_targets
 
 PAD = C.TRAY_POCKET_D / 2 + 4.5  # tray material around a pocket centre
 BAR_Y = C.BASE_TO_BOARD + C.BOARD_W + C.BAR_GAP + C.BAR_D / 2
-PADDLE_X = C.BOARD_W / 2 - C.PADDLE_D / 2
-BAR_X1 = PADDLE_X - C.PADDLE_D / 2 - 8  # bar runs from the board's left edge to the paddle
-BAR_X0 = -C.BOARD_W / 2
+PADDLE_X = C.PADDLE_SIDE * (C.BOARD_W / 2 - C.PADDLE_D / 2)
+BAR_LENGTH = C.BOARD_W - C.PADDLE_D - 8  # the bar fills the rest of the board's width
+BAR_CX = -C.PADDLE_SIDE * (C.BOARD_W - BAR_LENGTH) / 2
 
 
 def _pocketed(plate, centres):
@@ -82,7 +82,7 @@ def rails() -> list:
 
 def bar_half():
     """Half of the light bar's channel, centred on the origin, running along X."""
-    length = (BAR_X1 - BAR_X0) / 2
+    length = BAR_LENGTH / 2
     body = extrude(RectangleRounded(length, C.BAR_D, 4), C.BAR_H)
     body = fillet(body.edges().group_by()[-1], 2)
     return body - Pos(0, 0, C.BAR_H - 1.5) * Box(length + 2, 6, 3, align=BOTTOM)
@@ -90,8 +90,7 @@ def bar_half():
 
 def light_bar() -> list:
     """Channel in two printed halves, with a diffuser on top; an LED strip lies inside."""
-    length = BAR_X1 - BAR_X0
-    cx = (BAR_X0 + BAR_X1) / 2
+    length, cx = BAR_LENGTH, BAR_CX
     halves = [Pos(cx + s * length / 4, BAR_Y) * bar_half() for s in (-1, 1)]
     glow = Pos(cx, BAR_Y, C.BAR_H - 1.5) * extrude(RectangleRounded(length - 8, 6, 2.5), 1.8)
     return [

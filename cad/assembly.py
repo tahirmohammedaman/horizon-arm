@@ -92,7 +92,10 @@ def main():
         theta1, theta2 = args.theta1 or 0.0, args.theta2 or 0.0
     else:
         square = args.square or "e4"
-        angles, reason = ik(*target_xy(square))
+        try:
+            angles, reason = ik(*target_xy(square))
+        except ValueError as error:
+            raise SystemExit(str(error)) from None
         if angles is None:
             raise SystemExit(f"{square}: {reason}")
         theta1, theta2 = angles

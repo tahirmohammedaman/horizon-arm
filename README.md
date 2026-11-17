@@ -1,25 +1,42 @@
 # horizon-arm
 
-A 3D-printed SCARA robot arm that plays chess against a human. A separate chess
-engine picks the moves, an overhead camera watches the board, and the arm moves
+A 3D-printed robot arm that plays chess against a human. A separate chess engine
+(Horizon) picks the moves, an overhead camera watches the board, and the arm moves
 the pieces with an electromagnet.
 
 This repo holds the **concept CAD** for now: parametric
 [build123d](https://github.com/gumyr/build123d) code, shown in the
 [OCP CAD Viewer](https://github.com/bernhard-42/vscode-ocp-cad-viewer).
 
-![Arm posed over h8](docs/images/scene_h8.jpg)
+![The arm carrying the g1 knight to f3](docs/images/hero.jpg)
+
+## The design in brief
+
+- **Spine SCARA.** One aluminium extrusion behind the board carries a linear rail
+  for the Z axis, and the camera with its ring light on a lamp-style boom.
+- **A featherweight arm.** The whole arm rides up and down the spine, and both
+  joint motors sit in the shoulder pod. The tip carries only a magnetic nose.
+- **Underslung links.** The forearm hangs below the upper arm and folds flat under
+  it, so there is no dead zone in front of the base.
+- **The crowned set.** Custom pieces that all end in the same steel-capped crown.
+  The nose centres itself on the crown; the camera reads each piece's collar.
+- **Storage both sides can reach.** The arm keeps its captures in two fans beside
+  its base; the human's go in rails beside the board. The arm can reset the board.
+
+The reasons for all of it are in [docs/design.md](docs/design.md).
 
 ## Quick start
 
 ```sh
-uv sync                                  # once: creates .venv with build123d + ocp_vscode
-uv run cad/assembly.py                   # full scene, arm over e4 -> OCP CAD Viewer
-uv run cad/reach_check.py                # IK report for all 64 squares + 16 capture slots, shows arm over h8
-uv run cad/export.py                     # STL + STEP of every printed body -> cad/out/
+uv sync                              # once: creates .venv with build123d + ocp_vscode
+uv run cad/assembly.py               # full scene, arm over e4 -> OCP CAD Viewer
+uv run cad/animate.py                # play a move in the viewer (e2 to e4)
+uv run cad/reach_check.py            # IK report for all 96 targets, shows the arm over h8
+uv run cad/budget.py                 # masses, torque, speed, stiffness, camera, fit checks
+uv run cad/export.py                 # STL + STEP of every printed body -> cad/out/
 ```
 
-Before running the scripts, open a viewer, either:
+Before running a script that shows something, open a viewer, either:
 
 - **VS Code:** open this folder, then `Ctrl+Shift+P` → **OCP CAD Viewer: Open viewer**
   (it listens on port 3939), or
@@ -28,12 +45,15 @@ Before running the scripts, open a viewer, either:
 More poses:
 
 ```sh
-uv run cad/assembly.py --square h8 --z 0          # magnet down on h8
-uv run cad/assembly.py --square capR3             # over a capture-tray slot
+uv run cad/assembly.py --square h8 --z 0          # nose down on the board at h8
+uv run cad/assembly.py --square g1 --carry N      # lifting the g1 knight
+uv run cad/assembly.py --square capR3             # over a capture pocket
+uv run cad/assembly.py --square railL5            # over one of the human's rail slots
 uv run cad/assembly.py --theta1 60 --theta2 -90 --z 40
 uv run cad/assembly.py --park --xray              # parked, see-through housings
-uv run cad/assembly.py --arm-only                 # no board, pieces or camera
-uv run cad/link1.py                               # a single part on its own
+uv run cad/assembly.py --arm-only                 # no board, storage or pieces
+uv run cad/animate.py --move g1f3 --speed 0.5     # another move, half speed
+uv run cad/shoulder.py                            # a single part on its own
 ```
 
 ## Layout
@@ -41,20 +61,24 @@ uv run cad/link1.py                               # a single part on its own
 ```
 cad/
   config.py        every dimension, limit and colour (mm, degrees), plus the frame conventions
-  kinematics.py    square/tray coordinates, forward + inverse kinematics, collision rules
-  base.py          teardrop column, joint-1 motor + 4:1 belt, turntable bearing
-  link1.py         shoulder -> elbow beam, coaxial joint-2 motor, 4:1 belt inside the beam
-  link2.py         elbow -> tool beam
-  z_carriage.py    Z tower on the link-2 tip: pancake motor + lead screw, rods, carriage, quill
-  effector.py      20 mm electromagnet head with status LED ring
-  board.py         deck plate, 8x8 board with coordinates, capture trays
-  pieces.py        low-profile, magnet-friendly chess pieces in the start position
-  camera_mast.py   overhead camera on a mast + boom
-  hardware.py      placeholders for bought parts (NEMA 17, GT2 pulleys/belts, bearings, rods)
-  details.py       shared styling (joint caps with accent ring, link inlays)
+  kinematics.py    targets, forward + inverse kinematics, collision rules
+  spine.py         2040 spine, Z rail and lead screw, plinth, dock
+  shoulder.py      shoulder pod: the Z carriage, both joint motors, the coaxial drive
+  link1.py         upper arm, with the shoulder hub and the 1:1 elbow belt
+  link2.py         forearm, with the elbow pulley boss and the fiducial marker
+  effector.py      floating electromagnet nose with its centring skirt
+  lamp.py          overhead camera and ring light on a boom from the spine top
+  board.py         deck plate and the board (four printed quadrants)
+  storage.py       capture fans, side rails, horizon light bar, move paddle
+  pieces.py        the crowned set, in the start position
+  hardware.py      placeholders for bought parts (motors, pulleys, belts, bearings, rail, extrusion)
+  details.py       shared styling (joint caps, cable-cover inlays, horizon lines)
   assembly.py      the posed full assembly (CLI)
+  animate.py       a move played in the viewer (CLI)
   reach_check.py   IK report (CLI)
-  export.py        STL/STEP export (CLI)
+  budget.py        engineering budget and fit checks (CLI)
+  export.py        STL/STEP export with a print-bed check (CLI)
+  render.py        regenerates the pictures in docs/images
   viewer.py        show() wrapper with a helpful message when no viewer is open
 docs/
   design.md        design decisions and the reasons for them
@@ -64,13 +88,18 @@ docs/
 
 Each part module has `printed()` (3D-printed bodies), `hardware()` (bought parts)
 and `build()` (both, as a labelled `Compound` in the part's own frame).
-`assembly.py` places the parts by joint angle.
+`assembly.py` places the parts by joint angle and lift.
 
-## Key numbers (from `config.py`)
+## Key numbers (from `config.py` and the scripts)
 
 | | |
 |---|---|
 | Squares / board | 40 mm / 350 mm |
-| Links | 220 + 220 mm, reach 114–440 mm (all 80 targets reachable, ≥11 mm margin) |
-| Z travel | 74 mm, derived from piece heights |
-| Drives | NEMA 17 + GT2 4:1 belts on joints 1 and 2; pancake NEMA 17 + T8 lead screw on Z |
+| Links | 200 + 200 mm, reach 52–400 mm (all 96 targets reachable, ≥18 mm margin) |
+| Z travel | 120 mm, derived from the piece heights |
+| Drives | NEMA 17 + GT2 5:1 belts on both joints, both in the pod; NEMA 17 + T8 lead screw on Z |
+| Moving mass | arm 375 g, of which 57 g at the tip |
+| Pieces | 32–56 mm tall, 18 mm steel-capped crown on every one |
+| Camera | 680 mm above the deck, 6 mm lens, about 4 px/mm |
+| Deck | 475 × 646 mm |
+| Largest printed part | 195 mm (fits a 220 mm bed) |

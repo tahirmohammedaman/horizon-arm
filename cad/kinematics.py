@@ -70,7 +70,11 @@ def target_xy(name: str) -> tuple[float, float]:
     if name == "dock":
         return C.DOCK_XY
     others = fan_targets() | rail_targets()
-    return others[name] if name in others else square_xy(name)
+    if name in others:
+        return others[name]
+    if len(name) != 2 or name[0] not in FILES or name[1] not in "12345678":
+        raise ValueError(f"unknown square, pocket or slot: '{name}'")
+    return square_xy(name)
 
 
 # --- Forward / inverse kinematics -----------------------------------------------

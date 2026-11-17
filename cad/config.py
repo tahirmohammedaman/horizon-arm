@@ -190,7 +190,8 @@ RAIL_Y0 = BASE_TO_BOARD + 20.0  # first slot
 BAR_GAP = 8.0  # board edge to light bar
 BAR_D = 16.0  # bar depth (Y)
 BAR_H = 9.0
-PADDLE_D = 44.0  # clock paddle, right of the bar
+PADDLE_D = 44.0  # "your move" paddle at one end of the bar
+PADDLE_SIDE = -1  # -1 = the human's right hand (the human faces the arm, so that is -X), +1 = left
 
 # --- Deck plate: one 12 mm sheet; arm, board and camera stay registered ------------
 DECK_T = 12.0
