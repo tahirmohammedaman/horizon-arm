@@ -11,3 +11,9 @@ cad/out/
 .vscode/
 *.swp
 .DS_Store
+
+# Launch film: everything generated (regenerate with: uv run video/make.py ...)
+video/build/
+video/out/
+video/music/*
+!video/music/README.md

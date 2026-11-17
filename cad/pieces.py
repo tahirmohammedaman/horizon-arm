@@ -37,7 +37,7 @@ from build123d import (
 import config as C
 from details import BOTTOM
 from hardware import tag
-from kinematics import fan_targets, square_xy
+from kinematics import fan_targets, square_xy, target_xy
 
 CROWN_R = C.CROWN_D / 2
 BACK_RANK = "RNBQKBNR"
@@ -140,23 +140,33 @@ def start_squares() -> dict[str, tuple[str, str]]:
     return squares
 
 
+def placement(name: str, color: str) -> tuple[float, float, float, float]:
+    """(x, y, z, facing) of a piece standing on a square, capture pocket or rail slot.
+
+    z is the surface it stands on; facing is its turn about Z in degrees.
+    """
+    if name in fan_targets():
+        (x, y), z = fan_targets()[name], C.TRAY_T - C.TRAY_POCKET_DEPTH
+    else:
+        (x, y), z = target_xy(name), C.BOARD_T
+    toward_black = 90 if square_xy("a8")[1] > square_xy("a1")[1] else -90
+    return x, y, z, toward_black + (180 if color == "black" else 0)
+
+
+def with_spare_queen(squares: dict[str, tuple[str, str]]) -> dict[str, tuple[str, str]]:
+    """The squares plus the promotion spare, parked in the last capture pocket."""
+    arm_color = "white" if C.ARM_PLAYS == "white" else "black"
+    return {**squares, "capR8": (arm_color, "Q")}
+
+
 def position(squares: dict[str, tuple[str, str]], spare_queen: bool = True) -> list:
     """Pieces standing on the given squares (or fan/rail slots), grouped by colour."""
     bodies = {k: body(k) for k in C.PIECE_H}
     caps = {k: cap(k) for k in C.PIECE_H}
-    toward_black = 90 if square_xy("a8")[1] > square_xy("a1")[1] else -90
     groups = {"white": [], "black": [], "caps": []}
-    placed = dict(squares)
-    arm_color = "white" if C.ARM_PLAYS == "white" else "black"
-    if spare_queen:
-        placed["capR8"] = (arm_color, "Q")  # promotion spare, parked in the last pocket
-    slots = fan_targets()
+    placed = with_spare_queen(squares) if spare_queen else squares
     for name, (color, kind) in placed.items():
-        if name in slots:
-            (x, y), z = slots[name], C.TRAY_T - C.TRAY_POCKET_DEPTH
-        else:
-            (x, y), z = square_xy(name), C.BOARD_T
-        facing = toward_black + (180 if color == "black" else 0)
+        x, y, z, facing = placement(name, color)
         loc = Pos(x, y, z) * Rot(Z=facing)
         groups[color].append(loc * copy.copy(bodies[kind]))
         groups["caps"].append(loc * copy.copy(caps[kind]))

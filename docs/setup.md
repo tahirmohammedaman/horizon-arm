@@ -73,3 +73,30 @@ check the release notes and run every script.
 - To pick edges by direction, `edges().filter_by(lambda e: abs(e.tangent_at(0).Z) > 0.9)`
   works where `group_by()` does not separate them.
 - `mirror(shape, Plane.YZ)` gives the other-handed copy of a part.
+
+## Blender (the launch film)
+
+- Blender is the Flatpak `org.blender.Blender` (5.3 when this was written). A
+  wrapper in `~/.local/bin/blender` runs it from the host or a toolbox
+  (`flatpak-spawn --host` inside a toolbox). `video/make.py` calls `blender`, or
+  whatever the `BLENDER` environment variable says.
+- The Flatpak has `home` and `host` filesystem access, but the host's `/tmp` is
+  private to the sandbox. Keep every file Blender reads or writes under the
+  project (`video/build/`).
+- EEVEE renders headless (`blender -b`) on the Intel iGPU. Cycles works too, on
+  the CPU only.
+- Blender 5.x API notes, found while writing `video/blender/`:
+  - Actions are layered: find an F-curve through
+    `bpy_extras.anim_utils.action_get_channelbag_for_slot(action, slot)`.
+    Node-socket F-curves get index-based paths (`inputs[27]`), so take the curve
+    `keyframe_insert()` just made instead of `fcurves.find()` by name.
+  - Compositing is a node group: `scene.compositing_node_group` with a
+    `NodeGroupOutput`. MixRGB is gone; use `ShaderNodeMix` (`data_type="RGBA"`),
+    and pick its sockets by identifier (`A_Color`), since names repeat.
+  - Glare, Lens Distortion etc. take their settings as input sockets
+    (`glare.inputs["Type"].default_value = "Bloom"`).
+  - The sequencer is `scene.sequence_editor.strips` (not `.sequences`); set
+    `image_settings.media_type = "VIDEO"` before `file_format = "FFMPEG"`.
+- build123d: a moved `Compound` keeps its children unmoved and stores the move in
+  `.location`. To get each leaf where the viewer shows it, compose the ancestors'
+  locations (`video/export_scene.py: leaves()`).
