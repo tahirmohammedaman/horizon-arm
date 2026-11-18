@@ -1225,9 +1225,10 @@ STYLES = {
 @lru_cache(1)
 def styles():
     """The launch film's styles plus the other films' (imported late: they use the helpers here)."""
+    import titles_cad
     import titles_films
 
-    return {**STYLES, **titles_films.STYLES}
+    return {**STYLES, **titles_films.STYLES, **titles_cad.STYLES}
 
 
 # --- Frames ----------------------------------------------------------------------------------

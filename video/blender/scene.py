@@ -108,6 +108,29 @@ def make_mesh(name, meshes, key):
     return me
 
 
+WIRE_R = 0.00032  # m, radius of the CAD wireframe's edge tubes
+
+
+def make_wire(name, meshes, key):
+    """The B-rep edges of a part (export_scene.edge_lines) as a thin tube curve, or None."""
+    if f"{key}/ep" not in meshes:
+        return None
+    pts, counts = meshes[f"{key}/ep"], meshes[f"{key}/ec"]
+    cu = bpy.data.curves.new(f"{name} edges", "CURVE")
+    cu.dimensions = "3D"
+    cu.bevel_depth = WIRE_R
+    cu.bevel_resolution = 0
+    cu.use_fill_caps = False
+    start = 0
+    for c in counts:
+        sp = cu.splines.new("POLY")
+        sp.points.add(int(c) - 1)
+        seg = np.c_[pts[start : start + c], np.ones(c)]
+        sp.points.foreach_set("co", seg.ravel())
+        start += c
+    return cu
+
+
 def link(obj, parent=None):
     bpy.context.scene.collection.objects.link(obj)
     if parent:
@@ -192,7 +215,19 @@ def build(scene_json, meshes):
     scene.render.fps = fps
     scene.frame_start, scene.frame_end = 1, n
     colors = s.get("colors", {})
-    mats = look.Materials({v: k for k, v in s["palette"].items()}, colors.get("accent"))
+    mats = look.Materials(
+        {v: k for k, v in s["palette"].items()}, colors.get("accent"), build=s.get("wire", False)
+    )
+
+    def wire(name, key, parent, data=None):
+        """The part's glowing edges, riding with it (the CAD film only)."""
+        cu = data or (make_wire(name, meshes, key) if s.get("wire") else None)
+        if cu is None:
+            return None
+        if not cu.materials:
+            cu.materials.append(mats.wire())
+        link(bpy.data.objects.new(f"{name} edges", cu), parent)
+        return cu
 
     # CAD groups: an empty per group, the parts parented to it in its own frame.
     groups = {}
@@ -211,6 +246,7 @@ def build(scene_json, meshes):
         me = make_mesh(o["name"], meshes, o["mesh"])
         obj = link(bpy.data.objects.new(f"{o['group']}: {o['name']}", me), groups[o["group"]])
         me.materials.append(look.object_material(mats, o, s["look"]))
+        wire(o["name"], o["mesh"], obj)
         pivot = np.asarray(o["pivot"]) * M
         obj.location = pivot
         if "explode" in o:  # staggered: each part leaves at its own delay
@@ -226,11 +262,13 @@ def build(scene_json, meshes):
             bake(obj, "rotation_euler", np.radians(o["spin"] * lift), 2)
 
     # Pieces: one mesh per kind, shared; each piece is a body with its cap as a child.
-    body_mesh, cap_mesh = {}, {}
+    body_mesh, cap_mesh, piece_wire = {}, {}, {}
     for p in s["pieces"]:
         k = p["kind"]
         if k not in body_mesh:
             body_mesh[k] = make_mesh(f"piece {k}", meshes, f"piece_{k}_body")
+            if s.get("wire"):
+                piece_wire[k] = make_wire(f"piece {k}", meshes, f"piece_{k}_body")
             cap_mesh[k] = make_mesh(f"cap {k}", meshes, f"piece_{k}_cap")
             cap_mesh[k].materials.append(mats.get(s["palette"]["STEEL"], "STEEL"))
         role = "PIECE_WHITE" if p["color"] == "white" else "PIECE_BLACK"
@@ -241,6 +279,8 @@ def build(scene_json, meshes):
         body.material_slots[0].link = "OBJECT"
         body.material_slots[0].material = mat
         link(bpy.data.objects.new(f"cap {p['id']}", cap_mesh[k]), body)
+        if piece_wire.get(k):
+            wire(f"piece {p['id']}", None, body, piece_wire[k])
         x, y, z, rz = p["pose"]
         body.location = (x * M, y * M, z * M)
         body.rotation_euler = (0, 0, math.radians(rz))
@@ -349,5 +389,4 @@ def main():
     bpy.ops.render.render(animation=True)
 
 
-if __name__ == "__main__":  # studio.py imports the helpers above
-    main()
+main()

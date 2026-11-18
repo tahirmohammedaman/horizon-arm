@@ -31,10 +31,12 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "cad"), str(HERE)]
 
-from build123d import Location
+from build123d import Location, Vector
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.GCPnts import GCPnts_TangentialDeflection
 from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -141,9 +143,38 @@ PALETTE = {
 }
 
 
+def edge_lines(shape, angular=0.25, chord=0.4):
+    """The B-rep edges of a shape as polylines (mm): the lines a CAD viewport draws.
+    Returns (points (N, 3), point count of each polyline)."""
+    pts, counts = [], []
+    for e in shape.edges():  # each edge once, though two faces share it
+        edge = e.wrapped
+        if BRep_Tool.Degenerated_s(edge):
+            continue
+        sampler = GCPnts_TangentialDeflection(BRepAdaptor_Curve(edge), angular, chord)
+        n = sampler.NbPoints()
+        if n < 2:
+            continue
+        for i in range(1, n + 1):
+            p = sampler.Value(i)
+            pts.append((p.X(), p.Y(), p.Z()))
+        counts.append(n)
+    return np.asarray(pts, np.float32).reshape(-1, 3), np.asarray(counts, np.int32)
+
+
+def drawing_lines(edges, step=0.6):
+    """2D edges from a hidden-line projection -> polylines [[x, y, x, y, ...], ...] (mm)."""
+    lines = []
+    for e in edges:
+        n = max(2, min(80, int(e.length / step) + 2))
+        pts = [e.position_at(i / (n - 1)) for i in range(n)]
+        lines.append([round(v, 2) for p in pts for v in (p.X, p.Y)])
+    return lines
+
+
 class Meshes:
     def __init__(self):
-        self.arrays, self.count = {}, 0
+        self.arrays, self.count, self.edges = {}, 0, 0
 
     def add(self, key, shape, pivot=(0.0, 0.0, 0.0)):
         v, n, f = tessellate(shape)
@@ -151,6 +182,12 @@ class Meshes:
         self.arrays[f"{key}/n"] = n
         self.arrays[f"{key}/f"] = f
         self.count += len(f)
+        if getattr(SB, "EDGES", False):  # the CAD wireframe (blender/scene.py draws it)
+            e, c = edge_lines(shape)
+            if len(c):
+                self.arrays[f"{key}/ep"] = (e - np.asarray(pivot, np.float32)) * MM
+                self.arrays[f"{key}/ec"] = c
+                self.edges += len(c)
         return key
 
 
@@ -681,6 +718,73 @@ def engineering_facts(rows, largest_body):
     }
 
 
+VIEWS = {  # a drawing's views: direction toward the viewer, and its up
+    "top": ((0, 0, 1), (0, 1, 0)),
+    "front": ((0, -1, 0), (0, 0, 1)),
+    "side": ((1, 0, 0), (0, 0, 1)),
+    "iso": ((1, -1, 0.8), (0, 0, 1)),
+}
+
+
+def drawings():
+    """The manufacturing drawings a storyboard asks for (DRAWINGS): each part's
+    hidden-line views, straight from the B-rep, with its real size, mass and bed fit."""
+    sheets = []
+    for spec in getattr(SB, "DRAWINGS", []):
+        module = export.PARTS[spec["module"]]
+        body = next(b for b in module.printed() if b.label == spec["part"])
+        bb = body.bounding_box()
+        centre = bb.center()
+        views = {}
+        for name, (toward, up) in VIEWS.items():
+            eye = centre + Vector(toward) * 2000
+            visible, hidden = body.project_to_viewport(eye, up, centre)
+            lines_v, lines_h = drawing_lines(visible), drawing_lines(hidden)
+            xs = [v for ln in lines_v for v in ln[0::2]]
+            ys = [v for ln in lines_v for v in ln[1::2]]
+            views[name] = {
+                "visible": lines_v,
+                "hidden": lines_h,
+                "box": [min(xs), min(ys), max(xs), max(ys)],
+            }
+        need, _ = export.bed_footprint(body)
+        sheets.append(
+            {
+                **spec,
+                "views": views,
+                "size": [bb.size.X, bb.size.Y, bb.size.Z],
+                "mass": budget.printed_mass([body]),
+                "volume": body.volume,
+                "bed": need,
+                "faces": len(body.faces()),
+                "edges": len(body.edges()),
+            }
+        )
+        print(f"  drawing   {spec['part']}: {sum(len(v['visible']) for v in views.values())} lines")
+    return sheets
+
+
+def bill_of_materials(bodies):
+    """Printed bodies per module (count and PETG mass), as budget.py weighs them."""
+    rows = []
+    for name, module in export.PARTS.items():
+        mine = module.printed()
+        rows.append([name, len(mine), round(budget.printed_mass(mine))])
+    return rows
+
+
+def code_lines(names):
+    """The lines of cad/config.py that define these names, as written (the film quotes
+    the source, so a design change shows up)."""
+    src = (HERE.parent / "cad" / "config.py").read_text(encoding="utf-8").splitlines()
+    out = []
+    for name in names:
+        i = next(i for i, ln in enumerate(src) if ln.startswith(f"{name} = "))
+        value = getattr(C, name)
+        out.append([i + 1, src[i], f"{value:g}" if isinstance(value, (int, float)) else ""])
+    return out
+
+
 # --- Main --------------------------------------------------------------------------------
 
 
@@ -742,6 +846,22 @@ def main():
         report = budget_report()
         largest = max(export.bed_footprint(b)[0] for b in bodies)
         numbers.update(engineering_facts(report, largest))
+    cad_extras = {}
+    if getattr(SB, "EDGES", False):  # the CAD film: wireframe, drawings, BOM, source
+        bom = bill_of_materials(bodies)
+        numbers["edges"] = f"{meshes.edges:,}"
+        numbers["mass"] = f"{sum(r[2] for r in bom):,}"
+        numbers["bodies_arm"] = (
+            f"{sum(r[1] for r in bom if r[0] in ('shoulder', 'link1', 'link2', 'effector'))}"
+        )
+        cad_extras = {
+            "drawings": drawings(),
+            "bom": bom,
+            "code": code_lines(getattr(SB, "CODE", [])),
+            "edge_count": meshes.edges,
+            "balloons": getattr(SB, "BALLOONS", []),  # exploded-view balloons
+            "moves": getattr(SB, "MOVES", []),  # the game in notation, for the move list
+        }
 
     def resolved(t):
         """A graphic with its text filled in and its points resolved."""
@@ -800,6 +920,8 @@ def main():
         },
         "tracks": frames,
         "piece_tracks": piece_frames,
+        "wire": bool(getattr(SB, "EDGES", False)),  # wireframe and build channels
+        **cad_extras,
     }
     np.savez_compressed(OUT / "meshes.npz", **meshes.arrays)
     (OUT / "scene.json").write_text(json.dumps(scene))

@@ -60,11 +60,13 @@ class Materials:
     """Builds one material per colour (plus the lit variants) and records the
     emission sockets that light channels drive."""
 
-    def __init__(self, palette: dict[str, str], accent: str | None = None):
+    def __init__(self, palette: dict[str, str], accent: str | None = None, build=False):
         self.palette = palette  # name -> hex
         self.accent = hex_rgb(accent)[:3] if accent else ORANGE  # the glow of accents, belts
+        self.build = build  # the CAD film: every part is cut off above the "build" height
         self.cache = {}
         self.channels = {}  # channel -> [(id_data, data_path, scale)]
+        self._cut = None
 
     def get(
         self, hex_color: str, role: str | None, lit: str | None = None, strength=0.0, xray=False
@@ -102,7 +104,103 @@ class Materials:
             self.channels.setdefault(lit, []).append((nt, path, strength))
         if xray:
             self._glass(mat, nt, bsdf)
+        if self.build:
+            self._build_cut(mat, nt, bsdf)
         self.cache[key] = mat
+        return mat
+
+    def cut_height(self):
+        """One value the "build" channel keys: the height (m, world Z) below which the
+        parts exist. Shared by every material, through a driver-free node group."""
+        if self._cut is None:
+            ng = bpy.data.node_groups.new("build cut", "ShaderNodeTree")
+            ng.interface.new_socket("Height", in_out="OUTPUT", socket_type="NodeSocketFloat")
+            value = ng.nodes.new("ShaderNodeValue")
+            value.outputs[0].default_value = 99.0
+            out = ng.nodes.new("NodeGroupOutput")
+            ng.links.new(value.outputs[0], out.inputs[0])
+            self.channels.setdefault("build", []).append(
+                (ng, f'nodes["{value.name}"].outputs[0].default_value', 1.0)
+            )
+            self._cut = ng
+        return self._cut
+
+    def _build_cut(self, mat, nt, bsdf):
+        """The 3D printer reveal: the part exists below the cut height, with a hot line
+        where the cut crosses its surface."""
+        n, links = nt.nodes, nt.links
+        cut = n.new("ShaderNodeGroup")
+        cut.node_tree = self.cut_height()
+        geo = n.new("ShaderNodeNewGeometry")
+        xyz = n.new("ShaderNodeSeparateXYZ")
+        links.new(geo.outputs["Position"], xyz.inputs[0])
+        below = n.new("ShaderNodeMath")  # cut - z
+        below.operation = "SUBTRACT"
+        links.new(cut.outputs[0], below.inputs[0])
+        links.new(xyz.outputs["Z"], below.inputs[1])
+        mask = n.new("ShaderNodeMath")  # a 2.5 mm soft edge
+        mask.operation = "MULTIPLY_ADD"
+        mask.use_clamp = True
+        links.new(below.outputs[0], mask.inputs[0])
+        mask.inputs[1].default_value = 400.0
+        mask.inputs[2].default_value = 0.5
+        alpha = bsdf.inputs["Alpha"]
+        if alpha.is_linked:  # x-ray glass too
+            both = n.new("ShaderNodeMath")
+            both.operation = "MULTIPLY"
+            links.new(alpha.links[0].from_socket, both.inputs[0])
+            links.new(mask.outputs[0], both.inputs[1])
+            links.new(both.outputs[0], alpha)
+        else:
+            links.new(mask.outputs[0], alpha)
+        band = n.new("ShaderNodeMath")  # 1 at the cut, 0 beyond 3 mm
+        band.operation = "ABSOLUTE"
+        links.new(below.outputs[0], band.inputs[0])
+        line = n.new("ShaderNodeMath")
+        line.operation = "MULTIPLY_ADD"
+        line.use_clamp = True
+        links.new(band.outputs[0], line.inputs[0])
+        line.inputs[1].default_value = -330.0
+        line.inputs[2].default_value = 1.0
+        glow = n.new("ShaderNodeEmission")
+        glow.inputs["Color"].default_value = (*self.accent, 1.0)
+        power = n.new("ShaderNodeMath")
+        power.operation = "MULTIPLY"
+        power.inputs[1].default_value = 40.0
+        links.new(line.outputs[0], power.inputs[0])
+        links.new(power.outputs[0], glow.inputs["Strength"])
+        add = n.new("ShaderNodeAddShader")
+        links.new(bsdf.outputs[0], add.inputs[0])
+        links.new(glow.outputs[0], add.inputs[1])
+        output = next(x for x in n if x.type == "OUTPUT_MATERIAL")
+        links.new(add.outputs[0], output.inputs["Surface"])
+
+    def wire(self):
+        """The CAD wireframe: glowing accent edges; the "wire" channel fades them in."""
+        if "wire" in self.cache:
+            return self.cache["wire"]
+        mat = bpy.data.materials.new("cad wire")
+        mat.use_nodes = True
+        nt = mat.node_tree
+        n, links = nt.nodes, nt.links
+        for node in list(n):
+            if node.type != "OUTPUT_MATERIAL":
+                n.remove(node)
+        output = next(x for x in n if x.type == "OUTPUT_MATERIAL")
+        glow = n.new("ShaderNodeEmission")
+        glow.inputs["Color"].default_value = (*self.accent, 1.0)
+        glow.inputs["Strength"].default_value = 0.0
+        clear = n.new("ShaderNodeBsdfTransparent")
+        mix = n.new("ShaderNodeMixShader")
+        mix.inputs[0].default_value = 0.0
+        links.new(clear.outputs[0], mix.inputs[1])
+        links.new(glow.outputs[0], mix.inputs[2])
+        links.new(mix.outputs[0], output.inputs["Surface"])
+        mat.surface_render_method = "BLENDED"
+        ch = self.channels.setdefault("wire", [])
+        ch.append((nt, f'nodes["{glow.name}"].inputs["Strength"].default_value', 7.0))
+        ch.append((nt, f'nodes["{mix.name}"].inputs[0].default_value', 1.0))
+        self.cache["wire"] = mat
         return mat
 
     def _glass(self, mat, nt, bsdf):
@@ -155,7 +253,7 @@ def object_material(mats: Materials, obj: dict, look: str = "night"):
     role, name = obj["role"], obj["name"].lower()
     if obj.get("xray"):
         return mats.get(obj["color"], role, xray=True)
-    if role == "BELT" and look != "night":
+    if role == "BELT" and (look != "night" or mats.build):  # the CAD film lights them too
         return mats.get(obj["color"], role, "belts", 4.0)
     if role == "ACCENT":
         if "nose light" in name:
