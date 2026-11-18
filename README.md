@@ -37,7 +37,10 @@ uv run cad/export.py                 # STL + STEP of every printed body -> cad/o
 ```
 
 The launch film is rendered from the same CAD in Blender: `uv run video/make.py preview`
-(see [video/README.md](video/README.md)).
+(see [video/README.md](video/README.md)). To explore the design in Blender yourself (every
+assembly in its own collection, named cameras, an explode slider, a demo move on the
+timeline), run `uv run video/make.py studio` and open
+`video/build/studio/horizon-arm-studio.blend`.
 
 Before running a script that shows something, open a viewer, either:
 
