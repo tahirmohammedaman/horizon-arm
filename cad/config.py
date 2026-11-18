@@ -14,6 +14,7 @@ Values marked "derived" are computed from the others - change the inputs, not th
 """
 
 import math
+from pathlib import Path
 
 # --- Printer ---------------------------------------------------------------
 PRINT_BED = 220.0  # smallest bed the parts must fit (220-256 mm class), parts may lie diagonally
@@ -24,7 +25,9 @@ BORDER = 15.0  # frame around the 8x8 field
 BOARD_T = 6.0  # board thickness; the playing surface is at z = BOARD_T
 BASE_TO_BOARD = 40.0  # joint-1 axis to the near board edge, along +Y
 ARM_PLAYS = "white"  # which side the arm sits on; sets the square names (a1 = arm's left)
-LABEL_FONT = "Liberation Sans"
+LABEL_FONT = "Liberation Sans"  # board coordinates and the HORIZON inlays
+# The font file is bundled (SIL OFL), so the label shapes are the same on every OS.
+LABEL_FONT_PATH = str(Path(__file__).parent / "fonts" / "LiberationSans-Regular.ttf")
 BOARD_W = 8 * SQUARE + 2 * BORDER  # derived: outer board size (square board)
 
 # --- Pieces: the "crowned" set ------------------------------------------------

@@ -2,16 +2,26 @@
 
 ## Machine
 
-The host runs Fedora Silverblue 43 (immutable). Don't layer packages onto it.
+**Since 2026-11-18 the project lives on a Windows 11 laptop** (RTX 4060 Laptop
+GPU), the machine that rendered the final film. It was developed on a Fedora
+Silverblue 43 laptop until then; the repo was copied over with its history.
 
-- `uv` is installed as a user binary in `~/.local/bin` with the official
-  installer, so it works on the host and in toolboxes.
-- uv manages the Python (3.13, pinned in `.python-version`), so an OS upgrade
-  that changes `/usr/bin/python3` won't break the venv. The host has Python 3.14.
-- If a system package is ever needed, install it in the default toolbox
-  (`toolbox enter`, then `sudo dnf install …`), not on the host.
-- VS Code is the **Flatpak** (`com.visualstudio.code`). It can reach the project
-  and the viewer's port normally.
+- Work on the Windows host. WSL has a `FedoraLinux-43` distro if something ever
+  really needs Linux, but the CAD, the checks and the film all run natively.
+- `uv` is installed with winget (`astral-sh.uv`). uv manages the Python (3.13,
+  pinned in `.python-version`). The venv was rebuilt here with `uv sync`; a venv
+  copied from Linux doesn't work on Windows, so never copy `.venv` between machines.
+- The venv's interpreter is `.venv\Scripts\python.exe` (not `.venv/bin/python`).
+- Shells: Git Bash and Windows PowerShell 5.1. `VAR=value uv run ...` works in
+  Git Bash; in PowerShell set `$env:VAR = "value"` first.
+- Git: `.gitattributes` stores every text file as LF (`.bat` launchers are CRLF
+  on checkout), and the repo has `core.filemode = false`, so the exec bits that
+  came from Linux don't show up as changes.
+- VS Code is the normal Windows install.
+
+On the old Fedora machine (for reference): uv was in `~/.local/bin`, system
+packages went in the default toolbox rather than layered on the host, VS Code
+and Blender were Flatpaks.
 
 ## Python project
 
@@ -29,7 +39,7 @@ check the release notes and run every script.
 ## Viewers
 
 - **VS Code extension:** install "OCP CAD Viewer" (`bernhard-42.ocp-cad-viewer`).
-  Select `.venv/bin/python` as the interpreter, then open the viewer from the
+  Select `.venv\Scripts\python.exe` as the interpreter, then open the viewer from the
   command palette. It listens on **3939**.
 - **Standalone (browser):** since ocp_vscode 4.2, the standalone viewer is a
   separate package, `ocp_viewer` (installed as a dev dependency).
@@ -63,8 +73,10 @@ check the release notes and run every script.
 - Chamfers next to fillets on small boxes fail easily. Prefer extruding a 2D
   silhouette (see the knight in `pieces.py`). Filleting an extruded polygon with
   concave corners (the knight's head) fails too.
-- `Text(...)` falls back to a random font if the named one is missing. Use
-  `"Liberation Sans"` (installed on Fedora), set as `LABEL_FONT`.
+- `Text(...)` silently falls back to another font if the named one is missing
+  (on Windows, Liberation Sans became Arial: a different outline). So the label
+  font is bundled in `cad/fonts/` and passed by file: `Text(..., font=C.LABEL_FONT,
+  font_path=C.LABEL_FONT_PATH)`.
 - `Location * Compound` keeps the children, labels and colours, so parts can be
   built in local frames and moved as a whole.
 - `Compound.children` is a tuple: build a new list (`[*a.children, extra]`) to add to it.
@@ -76,15 +88,19 @@ check the release notes and run every script.
 
 ## Blender (the launch film)
 
-- Blender is the Flatpak `org.blender.Blender` (5.3 when this was written). A
-  wrapper in `~/.local/bin/blender` runs it from the host or a toolbox
-  (`flatpak-spawn --host` inside a toolbox). `video/make.py` calls `blender`, or
-  whatever the `BLENDER` environment variable says.
-- The Flatpak has `home` and `host` filesystem access, but the host's `/tmp` is
-  private to the sandbox. Keep every file Blender reads or writes under the
-  project (`video/build/`).
-- EEVEE renders headless (`blender -b`) on the Intel iGPU. Cycles works too, on
-  the CPU only.
+- Blender 5.3 is installed in `C:\Program Files\Blender Foundation\Blender 5.3`.
+  `video/make.py` uses the `BLENDER` environment variable, else `blender` on
+  PATH, else the newest install under Program Files, so it finds it as is.
+- EEVEE renders on the GPU Blender runs on. `blender.exe` is set to "High
+  performance" in Windows Settings > System > Display > Graphics, so it uses the
+  RTX 4060, not the iGPU (check with `nvidia-smi` while it renders).
+- The final film (2085 frames, 1920x1080) rendered here from the render pack at
+  about 2.1 s a frame (1.4 s at the start, up to 2.6 s mid-film), about 74 min in
+  all, plus 2 min for the cut. The rendered pack and its MP4 are in
+  `horizon-arm-film/` (git-ignored).
+- On the old Fedora machine Blender was the Flatpak and rendered on the Intel
+  iGPU (about 4 s a final frame); keep files Blender touches under the project,
+  since the Flatpak's `/tmp` was private.
 - Blender 5.x API notes, found while writing `video/blender/`:
   - Actions are layered: find an F-curve through
     `bpy_extras.anim_utils.action_get_channelbag_for_slot(action, slot)`.

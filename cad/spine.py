@@ -59,7 +59,7 @@ def printed(alpha: float = 1.0) -> list:
     shell -= Pos(C.Z_SCREW_X, C.Z_SCREW_Y, C.PLINTH_H - 10) * Cylinder(11, 30)
 
     logo = Pos(0, C.PLINTH_FRONT_Y - 22, C.PLINTH_H) * extrude(
-        Text("HORIZON", font_size=9, font=C.LABEL_FONT), 0.4
+        Text("HORIZON", font_size=9, font=C.LABEL_FONT, font_path=C.LABEL_FONT_PATH), 0.4
     )
 
     # Dock: a dummy crown. The nose seats on it exactly as on a piece.

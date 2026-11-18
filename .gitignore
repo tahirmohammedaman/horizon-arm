@@ -17,3 +17,6 @@ video/build/
 video/out/
 video/music/*
 !video/music/README.md
+
+# The unzipped render pack and its outputs (frames, MP4, logs), ~4 GB
+horizon-arm-film/

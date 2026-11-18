@@ -63,7 +63,7 @@ def printed(alpha: float = 1.0) -> list:
     hub -= Cylinder(C.INNER_BEARING[0] / 2, 300)
 
     logo = Pos(sum(INLAY_X) / 2, 0, C.LINK1_T + 0.2) * extrude(
-        Text("HORIZON", font_size=7.5, font=C.LABEL_FONT), 0.4
+        Text("HORIZON", font_size=7.5, font=C.LABEL_FONT, font_path=C.LABEL_FONT_PATH), 0.4
     )
     j1_pulley = Pos(0, 0, POD_Z + C.POD_J1_BELT_Z) * (
         pulley(C.JOINT_PULLEY_TEETH, "") - Cylinder(C.HUB_D / 2, 50)

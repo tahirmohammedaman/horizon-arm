@@ -1,0 +1,16 @@
+# Line endings: the repo stores LF, whatever the OS or editor. The project moved
+# from Linux to Windows, so pin it here rather than relying on core.autocrlf.
+* text=auto eol=lf
+
+# Windows launchers must stay CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary
+*.jpg binary
+*.png binary
+*.ttf binary
+*.wav binary
+*.mp4 binary
+*.npz binary
+*.blend binary
