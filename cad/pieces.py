@@ -1,83 +1,187 @@
-"""Low-profile chess pieces, sized for 40 mm squares and magnet pickup.
+"""The crowned set: chess pieces designed with the arm and the camera.
 
-Every piece has a flat top: a steel disc sits just under it, and the effector's
-magnet lifts the piece from above. Heights and base diameters are in config.py.
+Every piece is a classic turned body that ends in the same three things:
 
-Local frame of a piece: origin at the centre of its base.
+- a collar, whose outline differs per piece. Seen from straight above, the
+  camera reads it: small disc = pawn, disc with four battlements = rook, teardrop
+  = knight, slotted disc = bishop, eight-point coronet = queen, cross = king.
+- a crown: a short 18 mm cylinder, identical on all 32 pieces. The nose's
+  skirt funnels onto it and centres the piece every time it is picked up.
+- a steel cap on the crown, which the electromagnet holds.
+
+Heights and base diameters are in config.py.
+Local frame of a piece: origin at the centre of its base. Knights face +X.
 """
 
 import copy
 
-from build123d import Axis, Box, Compound, Plane, Polyline, Pos, Rot, extrude, make_face, revolve
+from build123d import (
+    Axis,
+    Box,
+    Circle,
+    Compound,
+    Cylinder,
+    Plane,
+    Polyline,
+    Pos,
+    Rectangle,
+    RectangleRounded,
+    Rot,
+    chamfer,
+    extrude,
+    make_face,
+    make_hull,
+    revolve,
+)
 
 import config as C
 from details import BOTTOM
 from hardware import tag
-from kinematics import square_xy
+from kinematics import fan_targets, square_xy
 
-# Silhouettes as (radius / base radius, height / piece height) points.
-LOWER = [(0, 0), (1, 0), (1, 0.08), (0.88, 0.14), (0.52, 0.5), (0.74, 0.56), (0.74, 0.6)]
-HEADS = {
-    "P": [(0.55, 0.65), (0.72, 0.78), (0.68, 0.9), (0.52, 1.0)],
-    "R": [(0.6, 0.64), (0.62, 0.86), (0.8, 0.88), (0.8, 1.0)],
-    "B": [(0.5, 0.64), (0.64, 0.8), (0.52, 0.93), (0.36, 1.0)],
-    "Q": [(0.48, 0.64), (0.52, 0.84), (0.74, 0.92), (0.74, 0.96), (0.56, 1.0)],
-    "K": [(0.5, 0.64), (0.55, 0.86), (0.72, 0.9), (0.72, 0.96), (0.62, 1.0)],
-    "N": [(0.0, 0.6)],  # knight: collar only, the head is added below
-}
+CROWN_R = C.CROWN_D / 2
 BACK_RANK = "RNBQKBNR"
 
+# Body silhouette as (radius / base radius, height / body height). The body runs
+# from the board up to the underside of the collar.
+BODY = {
+    "P": [(1, 0), (1, 0.12), (0.84, 0.2), (0.6, 0.3), (0.44, 0.62), (0.5, 0.8), (0.74, 0.92)],
+    "R": [(1, 0), (1, 0.1), (0.86, 0.17), (0.66, 0.26), (0.56, 0.7), (0.62, 0.84), (0.8, 0.94)],
+    "N": [(1, 0), (1, 0.09), (0.86, 0.15), (0.66, 0.24), (0.6, 0.36), (0.7, 0.42)],
+    "B": [(1, 0), (1, 0.08), (0.86, 0.14), (0.6, 0.22), (0.4, 0.6), (0.44, 0.78), (0.7, 0.86)],
+    "Q": [(1, 0), (1, 0.07), (0.86, 0.12), (0.6, 0.2), (0.36, 0.6), (0.42, 0.8), (0.72, 0.9)],
+    "K": [(1, 0), (1, 0.07), (0.86, 0.12), (0.62, 0.2), (0.4, 0.6), (0.46, 0.8), (0.74, 0.9)],
+}
 
-def piece(kind: str):
-    """One piece, standing on z=0. Knights face +X."""
-    r, h = C.PIECE_D[kind] / 2, C.PIECE_H[kind]
-    points = [(u * r, v * h) for u, v in LOWER + HEADS[kind]]
-    if points[-1][0] != 0:
-        points.append((0, h))
+
+def collar_outline(kind: str):
+    """Plan outline of a piece's collar: what the camera tells the pieces apart by."""
+    if kind == "P":
+        return Circle(10.5)
+    if kind == "R":
+        tower = Circle(12.5)
+        for a in (0, 90, 180, 270):
+            tower -= Rot(Z=a) * Pos(12.5, 0) * Rectangle(6, 6)
+        return tower
+    if kind == "N":
+        return make_hull(Circle(11).edges() + (Pos(13.5, 0) * Circle(4.5)).edges())
+    if kind == "B":
+        return Circle(12.5) - Rot(Z=45) * Pos(11, 0) * Rectangle(7, 3.2)
+    if kind == "Q":
+        coronet = Circle(14)
+        for i in range(8):
+            coronet -= Rot(Z=45 * i + 22.5) * Pos(14.6, 0) * Circle(3.4)
+        return coronet
+    arm = RectangleRounded(28, 10.5, 2)  # king: a cross
+    return Circle(10.8) + arm + Rot(Z=90) * arm
+
+
+def body(kind: str):
+    """Printed part of one piece, standing on z=0, without its steel cap."""
+    r = C.PIECE_D[kind] / 2
+    crown_z = C.PIECE_H[kind] - C.CROWN_H  # underside of the crown
+    collar_z = crown_z - C.COLLAR_T
+    points = [(0, 0)] + [(u * r, v * collar_z) for u, v in BODY[kind]]
+    top_r = points[-1][0]
+    points += [(top_r, collar_z), (0, collar_z)] if kind != "N" else [(0, points[-1][1])]
     solid = revolve(Plane.XZ * make_face(Polyline(*points, close=True)), Axis.Z)
-    if kind == "N":  # side silhouette of the head, snout toward +X, flat on top
-        profile = [(-0.6, 0.58), (0.3, 0.58), (1.05, 0.76), (1.05, 0.9), (0.6, 1.0), (-0.6, 1.0)]
-        side = Polyline(*[(u * r, v * h) for u, v in profile], close=True)
-        solid += extrude(Plane.XZ * make_face(side), 0.42 * r, both=True)
-    if kind == "K":  # engraved cross on the flat top
-        for angle in (0, 90):
-            solid -= Pos(0, 0, h - 0.6) * Rot(Z=angle) * Box(0.9 * r, 1.6, 1, align=BOTTOM)
+
+    if kind == "N":  # horse head: side silhouette as (forward, up), snout toward +X
+        head = [
+            (-0.72, 0.38),  # back of the neck, at the base
+            (-0.9, 0.72),
+            (-0.72, 1.0),  # poll
+            (0.5, 1.0),  # forehead, under the collar
+            (0.95, 0.86),
+            (1.3, 0.66),  # nose
+            (1.24, 0.55),  # mouth
+            (0.78, 0.54),  # jaw
+            (0.5, 0.64),  # throat
+            (0.62, 0.38),  # chest
+        ]
+        side = Polyline(*[(x * r, z * collar_z) for x, z in head], close=True)
+        horse = extrude(Plane.XZ * make_face(side), 0.4 * r, both=True)
+        eye = Pos(0.72 * r, 0, 0.8 * collar_z) * Rot(X=90) * Cylinder(0.1 * r, 3 * r)
+        solid += horse - eye
+
+    collar = Pos(0, 0, collar_z) * extrude(collar_outline(kind), C.COLLAR_T)
+    crown = Pos(0, 0, crown_z) * Cylinder(CROWN_R, C.CROWN_H - C.CAP_T, align=BOTTOM)
+    solid += collar + crown
+    if kind == "K":  # the king's cross is also cut into the collar's top face
+        for a in (0, 90):
+            solid -= (
+                Pos(0, 0, crown_z - 0.8)
+                * Rot(Z=a)
+                * (Box(27, 2, 2, align=BOTTOM) - Cylinder(CROWN_R + 0.5, 2, align=BOTTOM))
+            )
     return solid
 
 
-def start_position() -> list:
-    """All 32 pieces on their starting squares, one compound per colour."""
-    shapes = {k: piece(k) for k in C.PIECE_H}
-    toward_black = 90 if square_xy("a8")[1] > square_xy("a1")[1] else -90
-    groups = {"white": [], "black": []}
-    for color, back, pawns, facing in (
-        ("white", "1", "2", toward_black),
-        ("black", "8", "7", toward_black + 180),
-    ):
+def cap(kind: str):
+    """Steel disc on top of the crown."""
+    disc = Pos(0, 0, C.PIECE_H[kind] - C.CAP_T) * Cylinder(CROWN_R, C.CAP_T, align=BOTTOM)
+    return chamfer(disc.edges().group_by()[-1], 0.5)
+
+
+def piece(kind: str, color: str = C.PIECE_WHITE) -> Compound:
+    return Compound(
+        label=f"piece {kind}",
+        children=[tag(body(kind), "body", color), tag(cap(kind), "steel cap", C.STEEL)],
+    )
+
+
+def start_squares() -> dict[str, tuple[str, str]]:
+    """square -> (colour, kind) for the starting position."""
+    squares = {}
+    for color, back, pawns in (("white", "1", "2"), ("black", "8", "7")):
         for f, kind in zip("abcdefgh", BACK_RANK):
-            groups[color].append(_place(shapes[kind], f + back, facing))
-            groups[color].append(_place(shapes["P"], f + pawns, facing))
+            squares[f + back] = (color, kind)
+            squares[f + pawns] = (color, "P")
+    return squares
+
+
+def position(squares: dict[str, tuple[str, str]], spare_queen: bool = True) -> list:
+    """Pieces standing on the given squares (or fan/rail slots), grouped by colour."""
+    bodies = {k: body(k) for k in C.PIECE_H}
+    caps = {k: cap(k) for k in C.PIECE_H}
+    toward_black = 90 if square_xy("a8")[1] > square_xy("a1")[1] else -90
+    groups = {"white": [], "black": [], "caps": []}
+    placed = dict(squares)
+    arm_color = "white" if C.ARM_PLAYS == "white" else "black"
+    if spare_queen:
+        placed["capR8"] = (arm_color, "Q")  # promotion spare, parked in the last pocket
+    slots = fan_targets()
+    for name, (color, kind) in placed.items():
+        if name in slots:
+            (x, y), z = slots[name], C.TRAY_T - C.TRAY_POCKET_DEPTH
+        else:
+            (x, y), z = square_xy(name), C.BOARD_T
+        facing = toward_black + (180 if color == "black" else 0)
+        loc = Pos(x, y, z) * Rot(Z=facing)
+        groups[color].append(loc * copy.copy(bodies[kind]))
+        groups["caps"].append(loc * copy.copy(caps[kind]))
     return [
         tag(Compound(groups["white"]), "white pieces", C.PIECE_WHITE),
         tag(Compound(groups["black"]), "black pieces", C.PIECE_BLACK),
+        tag(Compound(groups["caps"]), "steel caps", C.STEEL),
     ]
-
-
-def _place(shape, square: str, facing: float):
-    x, y = square_xy(square)
-    return Pos(x, y, C.BOARD_T) * Rot(Z=facing) * copy.copy(shape)
 
 
 def printed() -> list:
     """One of each piece, for export."""
-    return [tag(piece(k), f"piece {k}", C.PIECE_WHITE) for k in C.PIECE_H]
+    return [tag(body(k), f"piece {k}", C.PIECE_WHITE) for k in C.PIECE_H]
 
 
-def build() -> Compound:
-    return Compound(label="pieces", children=start_position())
+def hardware() -> list:
+    return [tag(cap("P"), "steel cap", C.STEEL)]
+
+
+def build(squares: dict | None = None) -> Compound:
+    return Compound(label="pieces", children=position(squares or start_squares()))
 
 
 if __name__ == "__main__":
     from viewer import show_model
 
-    show_model(Compound(children=[Pos(i * 40, 0) * p for i, p in enumerate(printed())]))
+    row = [Pos(i * 40, 0) * piece(k) for i, k in enumerate(C.PIECE_H)]
+    show_model(Compound(label="crowned set", children=row))

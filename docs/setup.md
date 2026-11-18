@@ -41,14 +41,35 @@ check the release notes and run every script.
   re-runs while iterating. Use the viewer's "fit" and "iso" buttons after big
   changes.
 
+## Animation and pictures
+
+- `cad/animate.py` uses the viewer's `Animation` (import it from `ocp_vscode`,
+  not from `ocp_viewer_core`). Tracks are added per tree path, such as
+  `/horizon-arm/link2`. Each top-level group in `assembly.py` keeps the frame it
+  was placed in, and the viewer turns a group about that frame's origin and then
+  shifts it. So a track is "how far this group's origin moved, and how far it
+  turned", not a transform about the world origin.
+- The paths are only valid for the `show()` call just before, and the labels in
+  `animate.MOVING` must match the group labels in `assembly.py`.
+- `cad/render.py` regenerates `docs/images/`. `save_screenshot()` is drawn by the
+  browser, so the viewer tab must be open and visible, and the picture takes the
+  tab's size. A big scene needs a few seconds after `show()` before the
+  screenshot is right. It uses Pillow, which the viewer packages already install.
+
 ## build123d gotchas found so far (0.13.0)
 
 - Filleting the top edge of an `extrude(..., taper=…)` fails at any radius.
-  Make tapered walls with `loft([bottom_face, top_face])` instead (see `base.py`).
+  Make tapered walls with `loft([bottom_face, top_face])` instead.
 - Chamfers next to fillets on small boxes fail easily. Prefer extruding a 2D
-  silhouette (see the knight in `pieces.py`).
+  silhouette (see the knight in `pieces.py`). Filleting an extruded polygon with
+  concave corners (the knight's head) fails too.
 - `Text(...)` falls back to a random font if the named one is missing. Use
   `"Liberation Sans"` (installed on Fedora), set as `LABEL_FONT`.
 - `Location * Compound` keeps the children, labels and colours, so parts can be
   built in local frames and moved as a whole.
-- `make_hull(edges)` of two circles is the standard tapered-link outline.
+- `Compound.children` is a tuple: build a new list (`[*a.children, extra]`) to add to it.
+- `make_hull(edges)` of two circles is the standard tapered-link outline. Of many
+  circles it gives a rounded pad (the capture fans).
+- To pick edges by direction, `edges().filter_by(lambda e: abs(e.tangent_at(0).Z) > 0.9)`
+  works where `group_by()` does not separate them.
+- `mirror(shape, Plane.YZ)` gives the other-handed copy of a part.
