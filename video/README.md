@@ -128,6 +128,7 @@ uv run video/make.py --film derived --palette cobalt stills   # try another pale
 | launch | `storyboard.py` | 69.5 s, 16:9 | The product launch: dark studio, orange horizon, the Opera Game mate |
 | derived | `films/derived.py` | 68.5 s, 16:9 | *Derived, not chosen*: the engineering, one decision and one computed number per shot, drawn like a blueprint |
 | reset | `films/reset.py` | 34.8 s, 9:16 | *Reset*: after the mate, the arm puts all the pieces back (18 moves), seen from its own camera in daylight |
+| anatomy | `films/anatomy.py` | 134.9 s, 16:9 | *Anatomy* (preview, in progress): the launch film's look, told as a CAD model. The source types itself, the machine prints itself out of its own B-rep wireframe, a long exploded view with balloons and the bill of materials, six detail drawings plotted from hidden-line projections, and the Opera Game from move 13 with all five captures shown |
 
 The pitches behind the two new films are in [`pitches.md`](pitches.md).
 
@@ -155,6 +156,34 @@ The new films' title styles (dimension lines, the reach map, the camera frustum,
 link outlines, the budget readout, the title block, cards, tally, path traces) are in
 `titles_films.py`, set in Geist, Geist Mono and Instrument Serif (SIL OFL, in
 `fonts/`). Their scores are in `sound_films.py`.
+
+The CAD film ("anatomy") adds, all gated by `EDGES = True` in its storyboard:
+
+- **The wireframe.** `export_scene.edge_lines()` writes every part's B-rep edges as
+  polylines next to its mesh; `blender/scene.py` turns them into thin tubes that ride
+  with the part (and explode with it), glowing in the accent on the `wire` channel.
+- **The build plane.** Every material is cut off above the height the `build` channel
+  sets (metres, world Z), with a hot line where the cut crosses a surface, so the
+  machine appears to be printed bottom-up. `build` = 9 shows everything.
+- **Drawings.** `DRAWINGS` names printed bodies; the export projects each with
+  build123d's hidden-line removal (top, front, right side, isometric) and finds which
+  views are symmetric and which parts are turned. The `sheet` style lays each out as
+  a detail drawing on an A3 blueprint (deep blue, white ink, a faint 5/25 mm grid,
+  sliding up opaque over the last one): ISO frame and zones, a standard scale (ISO 5455),
+  third-angle views plotted by a pen with ISO 128 line weights, chain centre lines
+  only on the real symmetry axes, ISO 129 dimensions (Ø on turned parts), notes, a
+  revision table and an ISO 7200-style title block (PETG mass from `budget.py`, bed
+  fit, face and edge counts).
+- **Captures.** Each capture is shown: the arm's in close-up, the human's with a
+  camera flash and a tag on the rail slot the piece went to (`detect` for a move seen
+  from the robot's camera); the move list keeps a tally of what each side took.
+- **Occlusion.** The CHECK and CHECKMATE rings on the board (`titles.style_mark`, both
+  films) are hidden behind the pieces standing in front of them: each nearby piece's
+  real mesh is projected to a silhouette and compared with the board's depth.
+- `CODE` quotes lines of `cad/config.py` (with derived values evaluated), `BALLOONS`
+  labels exploded parts, `MOVES` gives the game in notation for the move list.
+- Title styles in `titles_cad.py` (code, viewport, axes, balloons, bom, sheet, status,
+  capture, timelapse, movelog, detect, specline); the score is `anatomy` in `sound_films.py`.
 
 ## The studio: explore the design in Blender
 

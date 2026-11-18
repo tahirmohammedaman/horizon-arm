@@ -14,6 +14,7 @@ measurement in this repo.
 | [The forearm that doesn't turn](the-forearm-that-doesnt-turn.md) | One belt makes the forearm keep its angle, and halves what the shoulder motor has to swing. |
 | [The tidy-up that leaves the knights facing the wrong way](the-reset-and-the-knights.md) | The arm can put all 32 pieces back by itself, but every piece it moves comes home turned. |
 | [Ghosts that looked like smoke](ghosts-that-looked-like-smoke.md) | 3D ghost copies blurred into a smudge; the fix was drawing the collision outlines instead. |
+| [The drawings were already in the model](the-drawings-were-already-there.md) | Nobody drew the film's manufacturing drawings: the CAD projects its own edges, hidden lines and all. |
 
 Data behind the stories is in [`data/`](data/). The films' own pages:
 [`video/README.md`](../../video/README.md) and the second-film

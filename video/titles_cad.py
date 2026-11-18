@@ -492,9 +492,20 @@ def style_bom(out, g, t, dur, f, ctx):
 
 A3 = (420.0, 297.0)
 FRAME = (20.0, 10.0, 410.0, 287.0)  # drawing frame: 20 mm filing margin on the left
-PAPER = (250, 249, 245)
-INK = (24, 26, 30)
-THIN = (70, 74, 82)
+PAPER = (18, 44, 92)  # blueprint: deep blue paper, white ink
+INK = (238, 243, 250)
+THIN = (156, 182, 222)
+
+
+def tint(c, amount, base=PAPER):
+    """An opaque colour `amount` of the way from the paper to c. (Lines with alpha drawn
+    in one patch would replace the paper's pixels, not blend: see-through holes.)"""
+    return tuple(round(b + (x - b) * amount) for b, x in zip(base, c, strict=True))
+
+
+GRID_MINOR = tint((255, 255, 255), 0.07)  # 5 mm squares, as on engineering paper
+GRID_MAJOR = tint((255, 255, 255), 0.14)  # every 25 mm
+TABLES = ((230.0, 223.0, 410.0, 287.0), (300.0, 12.0, 408.0, 30.0))  # title block, revisions
 SCALES = (10, 5, 2, 1, 0.5, 0.2, 0.1)  # ISO 5455
 THICK_MM, THIN_MM = 0.5, 0.25
 
@@ -547,23 +558,26 @@ def style_sheet(out, g, t, dur, f, ctx):
     s, (w, h) = ctx.s, ctx.size
     d = ctx.scene["drawings"][g["sheet"]]
     facts = ctx.scene["facts"]
-    enter = ramp(t, 0, 0.55, expo)
-    leave = ramp(t, dur - 0.25, 0.25)
-    a = enter * (1 - leave)
+    # each sheet slides up over the last one, opaque all the way; only the last fades out
+    enter = ramp(t, 0, 0.6, expo)
+    last = g["sheet"] == g["of"] - 1
+    leave = ramp(t, dur - 0.25, 0.25) if last else 0.0
+    a = 1 - leave
+    rise = (1 - enter) * h
     if a <= 0:
         return
     sheet_h = 960 * s
     P = sheet_h / A3[1]  # px per sheet mm
     sheet_w = A3[0] * P
     X0 = w / 2 - sheet_w / 2
-    Y0 = h / 2 - sheet_h / 2 + (1 - enter) * 60 * s
+    Y0 = h / 2 - sheet_h / 2 + rise
 
     def m(x, y):  # sheet mm (from the top left) -> px
         return (X0 + x * P, Y0 + y * P)
 
     full = (*m(0, 0), *m(*A3))
     shadow = sheet_shadow(w, h, round(sheet_w), round(sheet_h), round(26 * s))
-    put(out, shadow, 0, 14 * s + (1 - enter) * 60 * s, 0.85 * a)
+    put(out, shadow, 0, 14 * s + rise, 0.85 * a)
 
     def wpx(mm, k):
         return max(k, round(mm * P * k))
@@ -572,6 +586,19 @@ def style_sheet(out, g, t, dur, f, ctx):
     def paper(dr, fp, k):
         dr.rectangle((*fp(*m(0, 0)), *fp(*m(*A3))), fill=(*PAPER, 255))
         x0, y0, x1, y1 = FRAME
+        for major in (False, True):  # a faint grid inside the frame, majors on top
+            color = (*(GRID_MAJOR if major else GRID_MINOR), 255)
+            step = 25.0 if major else 5.0
+            for i in range(1, int((x1 - x0) / step) + 1):
+                x = x0 + i * step
+                if major or round(x - x0) % 25:
+                    dr.line((*fp(*m(x, y0)), *fp(*m(x, y1))), fill=color, width=k)
+            for i in range(1, int((y1 - y0) / step) + 1):
+                y = y0 + i * step
+                if major or round(y - y0) % 25:
+                    dr.line((*fp(*m(x0, y)), *fp(*m(x1, y))), fill=color, width=k)
+        for bx0, by0, bx1, by1 in TABLES:  # tables and notes sit on clean paper
+            dr.rectangle((*fp(*m(bx0, by0)), *fp(*m(bx1, by1))), fill=(*PAPER, 255))
         dr.rectangle((*fp(*m(x0, y0)), *fp(*m(x1, y1))), outline=(*INK, 255), width=wpx(0.7, k))
         for i in range(1, 8):
             x = x0 + (x1 - x0) * i / 8

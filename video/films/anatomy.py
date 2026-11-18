@@ -302,8 +302,10 @@ SHOTS = [
         orbit((0, -10, 470), 1250, 360, az=(-14, 40), lens=46, fstop=2.2),
         hold(HOME),
         titles=[
-            text(i * SHEET, (i + 1) * SHEET + 0.2, "", style="sheet", sheet=i, of=len(DRAWINGS))
+            text(i * SHEET, end, "", style="sheet", sheet=i, of=len(DRAWINGS))
             for i in range(len(DRAWINGS))
+            # each stays until the next has slid over it
+            for end in [(i + 1) * SHEET + (0.7 if i < len(DRAWINGS) - 1 else 0.0)]
         ],
         explode=[(0.0, 1.0), (SHEET * len(DRAWINGS), 1.0)],
     ),
