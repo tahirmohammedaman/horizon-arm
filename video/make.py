@@ -6,6 +6,7 @@
     uv run video/make.py edit [--quality final]   # re-cut only: titles or music changed
     uv run video/make.py pack               # zip for rendering elsewhere with only Blender
     uv run video/make.py --film derived stills   # another film (video/films/<name>.py)
+    uv run video/make.py studio             # a .blend to explore the design in, + renders
 
 Options:
     --film NAME      which film (default: launch, the v1 film in storyboard.py); each
@@ -203,7 +204,9 @@ def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument("command", choices=("stills", "preview", "final", "edit", "export", "pack"))
+    p.add_argument(
+        "command", choices=("stills", "preview", "final", "edit", "export", "pack", "studio")
+    )
     p.add_argument("--film", default=film.LAUNCH, choices=film.names())
     p.add_argument("--quality", choices=("preview", "final"), default="preview")
     p.add_argument("--palette", help="try one of the film's PALETTES instead of its PALETTE")
@@ -220,6 +223,11 @@ def main():
         os.environ["HORIZON_PALETTE"] = a.palette
     py = [sys.executable]
 
+    if a.command == "studio":  # not a film: see blender/studio.py
+        run([*py, str(HERE / "studio_export.py")], "export CAD for the studio")
+        run(blender("studio.py", "--render"), "build the studio and render its cameras")
+        print("studio: video/build/studio/horizon-arm-studio.blend, renders in renders/")
+        return
     if a.command == "edit":
         run([*py, str(HERE / "titles.py"), "--quality", a.quality], "titles")
         cut(a.quality, a)
