@@ -110,12 +110,58 @@ scene, open `video/build/horizon-arm.blend` in Blender (written by every render)
   colour (`SURFACES` in `look.py`); accent parts glow, and the ones named
   "light ..." glow brighter.
 
+## More films
+
+The pipeline makes more than one film. The launch film is the default and keeps
+its paths (`storyboard.py`, `build/`, `out/horizon-arm.mp4`); every other film is a
+storyboard in `films/<name>.py`, picked with `--film`, built in `build/<name>/` and
+cut to `out/horizon-arm-<name>.mp4` (`film.py` holds the rule).
+
+```sh
+uv run video/make.py --film derived stills       # the technical film, 16:9
+uv run video/make.py --film reset preview        # the reset film, 9:16
+uv run video/make.py --film derived --palette cobalt stills   # try another palette
+```
+
+| Film | Storyboard | Length | What it is |
+|---|---|---|---|
+| launch | `storyboard.py` | 69.5 s, 16:9 | The product launch: dark studio, orange horizon, the Opera Game mate |
+| derived | `films/derived.py` | 68.5 s, 16:9 | *Derived, not chosen*: the engineering, one decision and one computed number per shot, drawn like a blueprint |
+| reset | `films/reset.py` | 34.8 s, 9:16 | *Reset*: after the mate, the arm puts all the pieces back (18 moves), seen from its own camera in daylight |
+
+The pitches behind the two new films are in [`pitches.md`](pitches.md).
+
+What a storyboard can set, beyond the launch film's `SHOTS`, `LIGHTS`, `FEN` and `GAME`:
+
+- `LOOK`: `night` (the launch film), `drafting` (paper studio with a millimetre grid,
+  overcast light) or `daylight` (white seamless, a window light). In `blender/look.py`.
+- `RESOLUTION`: the final size, `(1080, 1920)` for vertical; previews are half.
+- `PALETTES` and `PALETTE`: accent, ink, soft, plate, paper and grid colours for the
+  graphics and the studio; `machine: True` also gives the machine's accent parts the
+  film's accent (a colourway). `--palette NAME` tries another without editing.
+- `XRAY`: a regex of part names that the `xray` light channel fades to glass; the
+  `belts` channel lights the belts in the accent.
+- `BUDGET = True`: quote `cad/budget.py`'s report. Titles may then use the
+  engineering facts (`{farthest}`, `{drive_c}`, `{inertia_parallel}`, ... see
+  `engineering_facts()` in `export_scene.py`); the `readout` style prints the report.
+- Per shot (`shot(..., hide=["lamp"])`): groups to leave out, as a drawing omits a part.
+- Cameras: `cam(..., ortho=WIDTH_MM)` is an orthographic camera (plan and elevation
+  views). Arm: `tour(pose, pose, ...)` moves through poses; `game(start, speed,
+  end=...)` can end at a given game time, and negative times count back from the
+  end of the game. `GAME = [("arm", "reset")]` puts every piece home
+  (`reset_moves()`).
+
+The new films' title styles (dimension lines, the reach map, the camera frustum,
+link outlines, the budget readout, the title block, cards, tally, path traces) are in
+`titles_films.py`, set in Geist, Geist Mono and Instrument Serif (SIL OFL, in
+`fonts/`). Their scores are in `sound_films.py`.
+
 ## Rendering on another machine
 
 `uv run video/make.py pack` writes `video/out/horizon-arm-film.zip`: the exported
 scene and motion, the final titles, the Blender scripts, the music (if any) and
 two launchers. The other machine needs **only Blender 5.x**: unzip, then run
-`render.bat` (Windows) or `./render.sh` (Linux). It renders the 1800 final
+`render.bat` (Windows) or `./render.sh` (Linux). It renders the 2085 final
 frames (resumable) and cuts `horizon-arm.mp4` next to the launchers. The pack's
 `README.txt` covers picking the NVIDIA GPU on a hybrid-graphics laptop.
 
@@ -124,15 +170,15 @@ full repo also works there (`uv sync`, then `make.py final`), since `make.py`
 finds Blender on PATH, in `BLENDER`, or under Program Files on Windows, and the
 title font ships in `video/fonts/` (SIL OFL, see `OFL.txt`).
 
-## Running it here (Fedora Silverblue)
+## Running it here
 
-- Blender is the Flatpak (`org.blender.Blender`, tested with 5.3), started with
-  the `blender` wrapper in `~/.local/bin`. Elsewhere, set
-  `BLENDER="flatpak run org.blender.Blender"` (or a path to a Blender binary).
-- The Flatpak sandbox sees the home folder but **not the host's /tmp**, so all
-  intermediate files live in `video/build/` (gitignored).
-- EEVEE renders headless on the Intel iGPU. A preview frame takes about 0.6 s; a
-  final frame several seconds (64 samples, finer volumes, two motion-blur steps).
+- On the Windows / RTX 4060 laptop (the dev machine since 2026-11-18), `make.py`
+  finds Blender 5.3 under Program Files. A final launch-film frame takes about
+  2.1 s (see `docs/showcase/it-wasnt-the-gpu.md` for why it varies by shot).
+- On the old Fedora Silverblue laptop, Blender was the Flatpak (set
+  `BLENDER="flatpak run org.blender.Blender"`), whose sandbox does not see the
+  host's /tmp, so all intermediate files live in `video/build/` (gitignored).
+- Blender runs with `--python-exit-code 1`, so a script error stops the pipeline.
 - `ffmpeg` is not needed: Blender's own encoder writes the MP4.
 
 ## Status and next steps

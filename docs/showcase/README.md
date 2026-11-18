@@ -1,0 +1,20 @@
+# Showcase: stories from building horizon-arm
+
+Things that happened while designing a chess-playing robot arm in code: bugs and
+how they were caught, numbers that surprised us, ideas that failed. Each story is
+told twice: first what happened and why it's interesting, then the mechanism, the
+numbers and a link to the evidence. Every claim points at a real file, commit or
+measurement in this repo.
+
+| Story | In one line |
+|---|---|
+| [The film that finished early](film-that-finished-early.md) | A crashed render was reported as a success, and the launcher happily cut half a film. Twice, in two different tools. |
+| [The font that moved the CAD](font-that-moved-the-cad.md) | Moving to Windows silently swapped a font and changed the size of the letters cut into the parts. |
+| [It wasn't the GPU getting tired](it-wasnt-the-gpu.md) | The final render slowed from 1.4 to 2.9 s a frame. The logs say the lights did it, not the heat. |
+| [The forearm that doesn't turn](the-forearm-that-doesnt-turn.md) | One belt makes the forearm keep its angle, and halves what the shoulder motor has to swing. |
+| [The tidy-up that leaves the knights facing the wrong way](the-reset-and-the-knights.md) | The arm can put all 32 pieces back by itself, but every piece it moves comes home turned. |
+| [Ghosts that looked like smoke](ghosts-that-looked-like-smoke.md) | 3D ghost copies blurred into a smudge; the fix was drawing the collision outlines instead. |
+
+Data behind the stories is in [`data/`](data/). The films' own pages:
+[`video/README.md`](../../video/README.md) and the second-film
+[pitches](../../video/pitches.md).
