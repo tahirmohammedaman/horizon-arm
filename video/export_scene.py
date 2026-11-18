@@ -358,7 +358,7 @@ def game_plan(squares):
       snaps      (time, [(piece id, dst, colour)]): the human's moves, which happen at
                  once (the film only ever sees them through a cut or the robot's camera)
       events     {"t", "who", "kind" ("drop" | "human"), "move", "square", "taken" (the
-                 storage slot of a captured piece)} for the titles
+                 storage slot of a captured piece), "victim" (that piece)} for the titles
     A capture takes the victim off first: the arm's go to its fans, the human's to the rails.
     Arm moves in a row are one trip off the dock. The arm move "reset" puts every
     piece back on its starting square (reset_moves).
@@ -370,6 +370,7 @@ def game_plan(squares):
     p1, p2, park_z = C.PARK
     keyframes, arm_steps, snaps, events, t0 = [], [], [], [], 0.0
     trip = []  # the arm's steps not yet flown: (src, dst, kind, piece id, move, slot)
+    victims = {}  # storage slot -> the piece taken to it: {"color", "kind", "id"}
 
     def go(src, dst):
         occupied[dst], ids[dst] = occupied.pop(src), ids.pop(src)
@@ -389,6 +390,7 @@ def game_plan(squares):
                     "move": move,
                     "square": d,
                     "taken": slot,
+                    "victim": victims.get(slot),
                 }
             )
         keyframes.extend((t0 + f[0], *f[1:]) for f in plan)
@@ -406,6 +408,11 @@ def game_plan(squares):
             steps, slot = [], None
             if dst in occupied:  # capture: the taken piece goes first
                 slot = (fans if who == "arm" else rails).pop(0)
+                victims[slot] = {
+                    "color": occupied[dst][0],
+                    "kind": occupied[dst][1],
+                    "id": ids[dst],
+                }
                 steps.append((dst, slot, occupied[dst][1], ids[dst], label, slot))
                 go(dst, slot)
             steps.append((src, dst, occupied[src][1], ids[src], label, slot))
@@ -420,7 +427,15 @@ def game_plan(squares):
             keyframes += [(t, p1, p2, park_z, False), (t + 1e-3, p1, p2, park_z, False)]
             snaps.append((t, [(pid, d, occupied[d][0]) for _, d, _, pid, _, _ in steps]))
             events.append(
-                {"t": t, "who": who, "kind": "human", "move": move, "square": dst, "taken": slot}
+                {
+                    "t": t,
+                    "who": who,
+                    "kind": "human",
+                    "move": move,
+                    "square": dst,
+                    "taken": slot,
+                    "victim": victims.get(slot),
+                }
             )
             t0 += SB.HUMAN_THINKS
             keyframes.append((t0, p1, p2, park_z, False))
@@ -742,10 +757,12 @@ def drawings():
             lines_v, lines_h = drawing_lines(visible), drawing_lines(hidden)
             xs = [v for ln in lines_v for v in ln[0::2]]
             ys = [v for ln in lines_v for v in ln[1::2]]
+            box = [min(xs), min(ys), max(xs), max(ys)]
             views[name] = {
                 "visible": lines_v,
                 "hidden": lines_h,
-                "box": [min(xs), min(ys), max(xs), max(ys)],
+                "box": box,
+                "symmetric": symmetry(lines_v, box),  # [about the vertical, the horizontal]
             }
         need, _ = export.bed_footprint(body)
         sheets.append(
@@ -758,10 +775,34 @@ def drawings():
                 "bed": need,
                 "faces": len(body.faces()),
                 "edges": len(body.edges()),
+                "round": bool(  # turned about Z: the top view is a circle
+                    abs(bb.size.X - bb.size.Y) < 0.05 and all(views["top"]["symmetric"])
+                ),
+                "date": time.strftime("%Y-%m-%d"),
             }
         )
         print(f"  drawing   {spec['part']}: {sum(len(v['visible']) for v in views.values())} lines")
     return sheets
+
+
+def symmetry(lines, box, grid=0.5, share=0.97):
+    """Is a view's drawing symmetric about its box's vertical / horizontal centre line?
+    (Then the drawing gets a chain centre line there, as a draughtsman would draw it.)
+    True when nearly every line point has a mirror image within about a grid step."""
+    pts = np.array([(ln[i], ln[i + 1]) for ln in lines for i in range(0, len(ln), 2)])
+    cells = {(round(x / grid), round(y / grid)) for x, y in pts}
+    near = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+    out = []
+    for axis in (0, 1):
+        mid = (box[axis] + box[axis + 2]) / 2
+        mirrored = pts.copy()
+        mirrored[:, axis] = 2 * mid - mirrored[:, axis]
+        hits = sum(
+            any((round(x / grid) + dx, round(y / grid) + dy) in cells for dx, dy in near)
+            for x, y in mirrored
+        )
+        out.append(bool(hits >= share * len(pts)))
+    return out
 
 
 def bill_of_materials(bodies):

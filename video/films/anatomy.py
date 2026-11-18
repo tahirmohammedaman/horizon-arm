@@ -59,11 +59,16 @@ PALETTE = "night"
 CODE = ["PIECE_H", "LIFT_CLEARANCE", "Z_TRAVEL", "DROP", "L1", "JOINT_PULLEY_TEETH"]
 
 # Manufacturing drawings: a printed body each, its hidden-line views straight from the B-rep.
+# The core parts, shoulder to nose, then the piece the nose picks up.
 DRAWINGS = [
-    {"module": "link1", "part": "link1 upper shell", "no": "HA-301", "name": "LINK 1 · UPPER SHELL"},
+    {"module": "shoulder", "part": "pod chassis", "no": "HA-202", "name": "SHOULDER POD · CHASSIS"},
     {"module": "shoulder", "part": "pod shell", "no": "HA-201", "name": "SHOULDER POD · SHELL"},
+    {"module": "link1", "part": "link1 upper shell", "no": "HA-301", "name": "LINK 1 · UPPER SHELL"},
+    {"module": "link2", "part": "link2 beam", "no": "HA-401", "name": "LINK 2 · BEAM"},
+    {"module": "effector", "part": "nose", "no": "HA-501", "name": "MAGNETIC NOSE"},
     {"module": "pieces", "part": "piece K", "no": "HA-906", "name": "CROWNED KING"},
 ]  # fmt: skip
+SHEET = 4.0  # s on screen per drawing
 
 # The exploded view's balloons: (number, part label regex, name on the balloon).
 BALLOONS = [
@@ -293,15 +298,14 @@ SHOTS = [
     # Manufacturing drawings, plotted from the B-rep, over the exploded arm.
     shot(
         "drawings",
-        12.0,
-        orbit((0, -10, 470), 1250, 360, az=(-14, 22), lens=46, fstop=2.2),
+        SHEET * len(DRAWINGS),
+        orbit((0, -10, 470), 1250, 360, az=(-14, 40), lens=46, fstop=2.2),
         hold(HOME),
         titles=[
-            text(0.0, 4.2, "", style="sheet", sheet=0, of=3),
-            text(4.0, 8.2, "", style="sheet", sheet=1, of=3),
-            text(8.0, 12.0, "", style="sheet", sheet=2, of=3),
+            text(i * SHEET, (i + 1) * SHEET + 0.2, "", style="sheet", sheet=i, of=len(DRAWINGS))
+            for i in range(len(DRAWINGS))
         ],
-        explode=[(0.0, 1.0), (12.0, 1.0)],
+        explode=[(0.0, 1.0), (SHEET * len(DRAWINGS), 1.0)],
     ),
     # Back together.
     shot(
@@ -418,6 +422,21 @@ SHOTS = [
             text(0.2, 4.2, "", style="movelog", upto=5),
             text(3.0, 4.2, "CHECK", style="mark", pin=at("e8"), radius=26),
         ],
+    ),
+    # The robot's camera sees 15... Nxd7: the knight takes the bishop, which goes to a rail.
+    shot(
+        "detect",
+        3.2,
+        cam(
+            pos=(at("lamp", dz=-30), at("lamp", dz=-30)),
+            target=(at("lamp", dz=-700), at("lamp", dz=-700)),
+            lens=25,
+            fstop=11,
+            focus=at("board"),
+            up=(-1, 0, 0),
+        ),
+        game(48.4),
+        titles=[text(0.0, 3.2, "15... Nxd7", "", "detect", move="f6d7")],
     ),
     # The launch film's finale, 50.5 s later in the game: 16. Qb8+!! Nxb8 17. Rd8#.
     shot(

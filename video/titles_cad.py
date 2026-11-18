@@ -23,8 +23,10 @@ projected, the bill of materials, the quoted source, the game's events.
 import itertools
 import math
 import re
+from functools import lru_cache
 
 import numpy as np
+from PIL import Image, ImageDraw, ImageFilter
 
 from titles import (
     DIM,
@@ -33,25 +35,33 @@ from titles import (
     SOFT,
     WHITE,
     aa,
+    brackets,
     cameras,
     clamp,
+    dashed,
     decode,
     dot,
     exit_,
     expo,
     panel,
     polyline,
+    put,
     ramp,
     rect,
     ring,
     shade,
     smooth,
+    sprite,
+    square_box,
     text,
     width,
     words_rise,
 )
 
-NAVY = (10, 16, 28)
+NAVY = (12, 20, 34)
+RED_DOT = (255, 64, 36)
+GRID = (34, 46, 66, 255)  # the sheet's grid, opaque
+GRID_MAJOR = (48, 64, 90, 255)
 GHOST = (120, 128, 140)
 
 
@@ -65,7 +75,22 @@ def corners(out, box, s, color, alpha, arm=26, w=1.6):
         polyline(out, [(cx + dx * a, cy), (cx, cy), (cx, cy + dy * a)], w * s, color, alpha)
 
 
-def lines_layer(out, box, segments, alpha, ss=2):
+def crisp(out, box, draw, alpha=1.0, ss=3):
+    """Like titles.aa, but always supersampled `ss` times however big the patch (aa
+    lowers it on big areas, which left the drawing sheets soft)."""
+    x0, y0 = max(math.floor(box[0]) - 2, 0), max(math.floor(box[1]) - 2, 0)
+    x1, y1 = min(math.ceil(box[2]) + 2, out.width), min(math.ceil(box[3]) + 2, out.height)
+    if x1 <= x0 or y1 <= y0 or alpha <= 0.004:
+        return
+    patch = Image.new("RGBA", ((x1 - x0) * ss, (y1 - y0) * ss), (0, 0, 0, 0))
+    draw(ImageDraw.Draw(patch), lambda x, y: ((x - x0) * ss, (y - y0) * ss), ss)
+    patch = patch.reduce(ss)
+    if alpha < 0.999:
+        patch.putalpha(patch.getchannel("A").point(lambda v: round(v * alpha)))
+    out.alpha_composite(patch, dest=(x0, y0))
+
+
+def lines_layer(out, box, segments, alpha, ss=2, sharp=False):
     """Many polylines on one antialiased patch: [(pts, width px, colour, alpha), ...]."""
 
     def draw(d, f, k):
@@ -74,10 +99,13 @@ def lines_layer(out, box, segments, alpha, ss=2):
                 d.line(
                     [f(*p) for p in pts],
                     fill=(*color, round(255 * clamp(a))),
-                    width=max(1, round(w * k)),
+                    width=max(k, round(w * k)) if sharp else max(1, round(w * k)),
                 )
 
-    aa(out, box, draw, alpha, ss)
+    if sharp:
+        crisp(out, box, draw, alpha, ss=3)
+    else:
+        aa(out, box, draw, alpha, ss)
 
 
 def dashes(pts, on, off):
@@ -457,211 +485,332 @@ def style_bom(out, g, t, dur, f, ctx):
     text(out, x1 - 24 * s, yt, f"≈{total_g:,} g", "mono", 17 * s, 700, ORANGE, a, anchor="r")
 
 
+# --- The manufacturing drawing -----------------------------------------------------------
+# Laid out like a real detail drawing on an A3 sheet (ISO 5457 frame and zones, an
+# ISO 7200-style title block, ISO 128 line weights, ISO 129 dimensions, a standard
+# scale per part, third-angle projection), all in sheet millimetres.
+
+A3 = (420.0, 297.0)
+FRAME = (20.0, 10.0, 410.0, 287.0)  # drawing frame: 20 mm filing margin on the left
+PAPER = (250, 249, 245)
+INK = (24, 26, 30)
+THIN = (70, 74, 82)
+SCALES = (10, 5, 2, 1, 0.5, 0.2, 0.1)  # ISO 5455
+THICK_MM, THIN_MM = 0.5, 0.25
+
+
+def scale_label(sc):
+    return f"{sc:g}:1" if sc >= 1 else f"1:{1 / sc:g}"
+
+
+def fit_scale(w_mm, h_mm, room_w, room_h):
+    return next((sc for sc in SCALES if w_mm * sc <= room_w and h_mm * sc <= room_h), SCALES[-1])
+
+
+def chain(pts, P):
+    """ISO 128 chain line (long dash, gap, dot, gap) along a straight segment."""
+    a, b = np.asarray(pts[0], float), np.asarray(pts[1], float)
+    n = np.linalg.norm(b - a)
+    if n < 1:
+        return []
+    d = (b - a) / n
+    out, pos, pattern, i = [], 0.0, (9 * P, 1.5 * P, 1.0 * P, 1.5 * P), 0
+    while pos < n:
+        step = pattern[i % 4]
+        if i % 2 == 0:
+            out.append([tuple(a + d * pos), tuple(a + d * min(n, pos + step))])
+        pos += step
+        i += 1
+    return out
+
+
+@lru_cache(maxsize=16)
+def sheet_shadow(w, h, sw, sh, blur):
+    img = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    ImageDraw.Draw(img).rectangle(
+        ((w - sw) // 2, (h - sh) // 2, (w + sw) // 2, (h + sh) // 2), fill=(0, 0, 0, 200)
+    )
+    return img.filter(ImageFilter.GaussianBlur(blur))
+
+
+def rotated_text(out, x, y, s, family, px, weight, color, alpha):
+    """Text turned 90 degrees (reading up), centred on (x, y): a vertical dimension."""
+    img, _, _ = sprite(s, family, round(px), weight, color)
+    img = img.rotate(90, expand=True, resample=Image.Resampling.BICUBIC)
+    put(out, img, x - img.width / 2, y - img.height / 2, alpha)
+
+
 def style_sheet(out, g, t, dur, f, ctx):
-    """A manufacturing drawing of one printed body, plotted from its hidden-line views."""
+    """A detail drawing of one printed body: its hidden-line views plotted by a pen
+    on an A3 sheet, with centre lines where it is symmetric, dimensions, notes, a
+    revision table and the title block. Everything on it is measured from the B-rep."""
     s, (w, h) = ctx.s, ctx.size
     d = ctx.scene["drawings"][g["sheet"]]
-    e = exit_(t, dur, 0.45)
-    enter = ramp(t, 0, 0.6, expo)
-    a = enter * (1 - e)
+    facts = ctx.scene["facts"]
+    enter = ramp(t, 0, 0.55, expo)
+    leave = ramp(t, dur - 0.25, 0.25)
+    a = enter * (1 - leave)
     if a <= 0:
         return
-    grow = 0.96 + 0.04 * enter
-    cx, cy = w / 2, h / 2 + (1 - enter) * 30 * s
-    hw, hh = 800 * s * grow, 450 * s * grow
-    x0, y0, x1, y1 = cx - hw, cy - hh, cx + hw, cy + hh
-    shade(out, s, 960, 540, 1100, 650, 0.5, a)
+    sheet_h = 960 * s
+    P = sheet_h / A3[1]  # px per sheet mm
+    sheet_w = A3[0] * P
+    X0 = w / 2 - sheet_w / 2
+    Y0 = h / 2 - sheet_h / 2 + (1 - enter) * 60 * s
 
-    def sheet(dr, fp, k):
-        dr.rectangle((*fp(x0, y0), *fp(x1, y1)), fill=(*NAVY, 238))
-        step = 40 * s
-        gx = x0 + step
-        while gx < x1:
-            dr.line((*fp(gx, y0), *fp(gx, y1)), fill=(255, 255, 255, 6), width=1)
-            gx += step
-        gy = y0 + step
-        while gy < y1:
-            dr.line((*fp(x0, gy), *fp(x1, gy)), fill=(255, 255, 255, 6), width=1)
-            gy += step
-        for inset, wd in ((14 * s, 1.0), (24 * s, 2.0)):
-            dr.rectangle(
-                (*fp(x0 + inset, y0 + inset), *fp(x1 - inset, y1 - inset)),
-                outline=(*WHITE, 150 if wd > 1 else 70),
-                width=max(1, round(wd * s * k)),
-            )
+    def m(x, y):  # sheet mm (from the top left) -> px
+        return (X0 + x * P, Y0 + y * P)
 
-    aa(out, (x0, y0, x1, y1), sheet, a, ss=1)
-    # zone marks
+    full = (*m(0, 0), *m(*A3))
+    shadow = sheet_shadow(w, h, round(sheet_w), round(sheet_h), round(26 * s))
+    put(out, shadow, 0, 14 * s + (1 - enter) * 60 * s, 0.85 * a)
+
+    def wpx(mm, k):
+        return max(k, round(mm * P * k))
+
+    # --- the pre-printed sheet: paper, frame, zones, centring marks
+    def paper(dr, fp, k):
+        dr.rectangle((*fp(*m(0, 0)), *fp(*m(*A3))), fill=(*PAPER, 255))
+        x0, y0, x1, y1 = FRAME
+        dr.rectangle((*fp(*m(x0, y0)), *fp(*m(x1, y1))), outline=(*INK, 255), width=wpx(0.7, k))
+        for i in range(1, 8):
+            x = x0 + (x1 - x0) * i / 8
+            for ya, yb in ((y0 - 5, y0), (y1, y1 + 5)):
+                dr.line((*fp(*m(x, ya)), *fp(*m(x, yb))), fill=(*INK, 255), width=wpx(THIN_MM, k))
+        for i in range(1, 6):
+            y = y0 + (y1 - y0) * i / 6
+            for xa, xb in ((x0 - 5, x0), (x1, x1 + 5)):
+                dr.line((*fp(*m(xa, y)), *fp(*m(xb, y))), fill=(*INK, 255), width=wpx(THIN_MM, k))
+        for (xa, ya), (xb, yb) in (  # centring marks
+            ((A3[0] / 2, 0), (A3[0] / 2, y0 + 5)),
+            ((A3[0] / 2, A3[1]), (A3[0] / 2, y1 - 5)),
+            ((0, A3[1] / 2), (x0 + 5, A3[1] / 2)),
+            ((A3[0], A3[1] / 2), (x1 - 5, A3[1] / 2)),
+        ):
+            dr.line((*fp(*m(xa, ya)), *fp(*m(xb, yb))), fill=(*INK, 255), width=wpx(0.7, k))
+
+    crisp(out, full, paper, a)
+    x0, y0, x1, y1 = FRAME
     for i in range(8):
-        zx = x0 + 24 * s + (x1 - x0 - 48 * s) * (i + 0.5) / 8
-        text(out, zx, y0 + 21 * s, f"{i + 1}", "mono", 10 * s, 500, DIM, a, anchor="m")
-        text(out, zx, y1 - 9 * s, f"{i + 1}", "mono", 10 * s, 500, DIM, a, anchor="m")
-    for i, z in enumerate("ABCD"):
-        zy = y0 + 24 * s + (y1 - y0 - 48 * s) * (i + 0.5) / 4 + 4 * s
-        text(out, x0 + 19 * s, zy, z, "mono", 10 * s, 500, DIM, a, anchor="m")
-        text(out, x1 - 19 * s, zy, z, "mono", 10 * s, 500, DIM, a, anchor="m")
+        x = x0 + (x1 - x0) * (i + 0.5) / 8
+        for y in (y0 - 1.3, y1 + 3.9):
+            text(out, *m(x, y), f"{i + 1}", "geist", 3.0 * P, 500, INK, a, anchor="m")
+    for i, z in enumerate("ABCDEF"):
+        y = y0 + (y1 - y0) * (i + 0.5) / 6 + 1.1
+        for x in (x0 - 2.5, x1 + 2.5):
+            text(out, *m(x, y), z, "geist", 3.0 * P, 500, INK, a, anchor="m")
 
-    # Layout, third-angle: top above front, right side to the right of front.
+    # --- the views at one standard scale (third angle: top above front, right side to its right)
     V = d["views"]
-    fb, tb, sb = V["front"]["box"], V["top"]["box"], V["side"]["box"]
+    fb, tb_, sb = V["front"]["box"], V["top"]["box"], V["side"]["box"]
     fw, fh = fb[2] - fb[0], fb[3] - fb[1]
-    th, sw = tb[3] - tb[1], sb[2] - sb[0]
-    area = (x0 + 70 * s, y0 + 80 * s, x1 - 640 * s, y1 - 80 * s)
-    gap = 110 * s
-    k = min((area[2] - area[0] - gap) / (fw + sw), (area[3] - area[1] - gap) / (fh + th))
-    k = min(k, 9.0 * s)
-    total_w, total_h = (fw + sw) * k + gap, (fh + th) * k + gap
-    ox = area[0] + (area[2] - area[0] - total_w) / 2
-    oy = area[1] + (area[3] - area[1] - total_h) / 2
-    places = {  # screen top-left of each view's box
+    th, sw = tb_[3] - tb_[1], sb[2] - sb[0]
+    gap = 24.0  # sheet mm between views: room for a dimension
+    area = (30.0, 22.0, 292.0, 238.0)  # left of the isometric view, above the notes
+    sc = fit_scale(fw + sw, fh + th, area[2] - area[0] - gap - 14, area[3] - area[1] - gap - 14)
+    tot_w, tot_h = (fw + sw) * sc + gap, (fh + th) * sc + gap
+    ox = area[0] + 14 + (area[2] - area[0] - 14 - tot_w) / 2
+    oy = area[1] + (area[3] - area[1] - 14 - tot_h) / 2
+    place = {
         "top": (ox, oy),
-        "front": (ox, oy + th * k + gap),
-        "side": (ox + fw * k + gap, oy + th * k + gap),
+        "front": (ox, oy + th * sc + gap),
+        "side": (ox + fw * sc + gap, oy + th * sc + gap),
     }
-
-    # the isometric view, top right above the title block, at its own scale
     ib = V["iso"]["box"]
-    iso_area = (x1 - 600 * s, y0 + 70 * s, x1 - 50 * s, y1 - 340 * s)
-    ki = min(
-        (iso_area[2] - iso_area[0]) / (ib[2] - ib[0]), (iso_area[3] - iso_area[1]) / (ib[3] - ib[1])
+    iso_area = (300.0, 46.0, 404.0, 150.0)
+    sci = fit_scale(
+        ib[2] - ib[0], ib[3] - ib[1], iso_area[2] - iso_area[0], iso_area[3] - iso_area[1]
     )
-    places["iso"] = (
-        iso_area[0] + (iso_area[2] - iso_area[0] - (ib[2] - ib[0]) * ki) / 2,
-        iso_area[1] + (iso_area[3] - iso_area[1] - (ib[3] - ib[1]) * ki) / 2,
+    place["iso"] = (
+        iso_area[0] + (iso_area[2] - iso_area[0] - (ib[2] - ib[0]) * sci) / 2,
+        iso_area[1] + (iso_area[3] - iso_area[1] - (ib[3] - ib[1]) * sci) / 2,
     )
 
-    def mapper(name):
-        kk = ki if name == "iso" else k
+    def view_map(name):
+        k = sci if name == "iso" else sc
         bx, by = V[name]["box"][0], V[name]["box"][3]
-        px, py = places[name]
-        return lambda x, y: (px + (x - bx) * kk, py + (by - y) * kk)
+        px, py = place[name]
+        return lambda x, y: m(px + (x - bx) * k, py + (by - y) * k)
+
+    def view_box(name):
+        k = sci if name == "iso" else sc
+        b = V[name]["box"]
+        px, py = place[name]
+        return (*m(px, py), *m(px + (b[2] - b[0]) * k, py + (b[3] - b[1]) * k))
 
     vis, hid = [], []
     for name in ("front", "top", "side", "iso"):
-        m = mapper(name)
-        vis += [[m(ln[i], ln[i + 1]) for i in range(0, len(ln), 2)] for ln in V[name]["visible"]]
-        if name != "iso":  # the pictorial view shows no hidden lines
-            hid += [[m(ln[i], ln[i + 1]) for i in range(0, len(ln), 2)] for ln in V[name]["hidden"]]
-    plot = ramp(t, 0.35, 2.2, smooth)
+        mp = view_map(name)
+        vis += [[mp(ln[i], ln[i + 1]) for i in range(0, len(ln), 2)] for ln in V[name]["visible"]]
+        if name != "iso":  # a pictorial view shows no hidden edges
+            hid += [
+                [mp(ln[i], ln[i + 1]) for i in range(0, len(ln), 2)] for ln in V[name]["hidden"]
+            ]
+    plot = ramp(t, 0.3, 2.0, smooth)
     drawn, pen = partial(vis, plot)
     segs = []
-    hp = ramp(t, 1.7, 1.2)
-    if hp > 0:
-        for ln in partial(hid, hp)[0]:
-            for dsh in dashes(ln, 5 * s, 4 * s):
-                segs.append((dsh, 1.0 * s, GHOST, 0.75))
-    # centre lines through each view
-    cl = ramp(t, 0.2, 0.6)
-    for name in ("front", "top", "side"):
-        px, py = places[name]
-        bw = (V[name]["box"][2] - V[name]["box"][0]) * k
-        bh = (V[name]["box"][3] - V[name]["box"][1]) * k
-        mx, my = px + bw / 2, py + bh / 2
-        for ln in (
-            [(px - 16 * s, my), (px + bw + 16 * s, my)],
-            [(mx, py - 16 * s), (mx, py + bh + 16 * s)],
-        ):
-            for dsh in dashes(ln, 18 * s * cl + 0.1, 5 * s):
-                segs.append((dsh, 1.0 * s, ORANGE, 0.35))
-    segs += [(ln, 1.6 * s, WHITE, 0.95) for ln in drawn]
-    lines_layer(out, (x0, y0, x1, y1), segs, a)
+    hp = ramp(t, 1.6, 1.0)
+    for ln in partial(hid, hp)[0] if hp > 0 else []:
+        for dsh in dashes(ln, 3.0 * P, 1.5 * P):
+            segs.append((dsh, THIN_MM * P, THIN, 1.0))
+    cl = ramp(t, 0.1, 0.5)
+    if cl > 0:  # chain centre lines, only where the view really is symmetric
+        for name in ("front", "top", "side"):
+            bx0, by0, bx1, by1 = view_box(name)
+            sym_v, sym_h = V[name]["symmetric"]
+            ext = 3 * P
+            if sym_v:
+                mx = (bx0 + bx1) / 2
+                for c in chain([(mx, by0 - ext), (mx, by1 + ext)], P):
+                    segs.append((c, THIN_MM * P, THIN, cl))
+            if sym_h:
+                my = (by0 + by1) / 2
+                for c in chain([(bx0 - ext, my), (bx1 + ext, my)], P):
+                    segs.append((c, THIN_MM * P, THIN, cl))
+    segs += [(ln, THICK_MM * P, INK, 1.0) for ln in drawn]
+    lines_layer(out, full, segs, a, sharp=True)
     if pen and plot < 1:
-        dot(out, pen[0], pen[1], 7 * s, HOT, 0.35 * a)
-        dot(out, pen[0], pen[1], 2.5 * s, (255, 255, 255), a)
+        dot(out, pen[0], pen[1], 1.6 * P, ORANGE, a)
 
-    # overall dimensions: the front view's width and height, the side view's depth
-    dims = ramp(t, 2.2, 0.8, smooth)
+    # --- dimensions (ISO 129: a gap at the outline, arrowheads, the value above the line)
+    dp = ramp(t, 2.1, 0.6, smooth) * a
     size = d["size"]
-
-    def dimension(p0, p1, label, normal):
-        if dims <= 0:
-            return
-        n = np.asarray(normal, float)
-        A, B = np.asarray(p0) + n * 26 * s, np.asarray(p1) + n * 26 * s
-        mid = (A + B) / 2
-        A2, B2 = mid + (A - mid) * dims, mid + (B - mid) * dims
-        for P0, Q0 in ((p0, A), (p1, B)):
-            polyline(
-                out,
-                [np.asarray(P0) + n * 5 * s, np.asarray(Q0) + n * 8 * s],
-                1.0 * s,
-                SOFT,
-                0.7 * a,
-            )
-        polyline(out, [A2, B2], 1.4 * s, ORANGE, a)
-        for tip, back in ((A2, mid), (B2, mid)):
-            dvec = (tip - back) / (np.linalg.norm(tip - back) or 1)
-            side = np.array([-dvec[1], dvec[0]])
-            pts = [
-                tuple(tip),
-                tuple(tip - dvec * 11 * s + side * 3.5 * s),
-                tuple(tip - dvec * 11 * s - side * 3.5 * s),
+    fbx, sbx = view_box("front"), view_box("side")
+    off, gap_px, over = 10 * P, 1.0 * P, 2.0 * P
+    dims = [
+        ("h", fbx[0], fbx[2], fbx[3], ("Ø" if d["round"] else "") + f"{size[0]:.1f}"),
+        ("v", fbx[1], fbx[3], fbx[0], f"{size[2]:.1f}"),
+    ]
+    if not d["round"]:
+        dims.append(("h", sbx[0], sbx[2], sbx[3], f"{size[1]:.1f}"))
+    dsegs, heads = [], []
+    for kind, p0, p1, edge, _label in dims:
+        if kind == "h":
+            yl = edge + off
+            for x in (p0, p1):
+                dsegs.append(([(x, edge + gap_px), (x, yl + over)], THIN_MM * P, INK, 1.0))
+            dsegs.append(([(p0, yl), (p1, yl)], THIN_MM * P, INK, 1.0))
+            heads += [((p0, yl), (1, 0)), ((p1, yl), (-1, 0))]
+        else:
+            xl = edge - off
+            for y in (p0, p1):
+                dsegs.append(([(edge - gap_px, y), (xl - over, y)], THIN_MM * P, INK, 1.0))
+            dsegs.append(([(xl, p0), (xl, p1)], THIN_MM * P, INK, 1.0))
+            heads += [((xl, p0), (0, 1)), ((xl, p1), (0, -1))]
+    tris = []
+    for (hx, hy), (dx, dy) in heads:
+        L, W = 3.0 * P, 0.5 * P
+        tris.append(
+            [
+                (hx, hy),
+                (hx + dx * L - dy * W, hy + dy * L + dx * W),
+                (hx + dx * L + dy * W, hy + dy * L - dx * W),
             ]
-            polyline(out, pts, 1.4 * s, ORANGE, a * dims, closed=True)
-        lbl = mid + n * 16 * s
-        tw = width(label, "mono", round(16 * s), 700)
-        rect(
-            out,
-            lbl[0] - tw / 2 - 5 * s,
-            lbl[1] - 14 * s,
-            lbl[0] + tw / 2 + 5 * s,
-            lbl[1] + 8 * s,
-            NAVY,
-            a * dims,
         )
-        text(out, lbl[0], lbl[1] + 5 * s, label, "mono", 16 * s, 700, HOT, a * dims, anchor="m")
 
-    fx, fy = places["front"]
-    dimension((fx, fy + fh * k), (fx + fw * k, fy + fh * k), f"{size[0]:.1f}", (0, 1))
-    dimension((fx, fy), (fx, fy + fh * k), f"{size[2]:.1f}", (-1, 0))
-    sx, sy = places["side"]
-    dimension((sx, sy + fh * k), (sx + sw * k, sy + fh * k), f"{size[1]:.1f}", (0, 1))
-    for name, label in (
-        ("top", "TOP"),
-        ("front", "FRONT"),
-        ("side", "RIGHT"),
-        ("iso", "ISOMETRIC"),
-    ):
-        px, py = places[name]
-        text(out, px, py - 14 * s, label, "mono", 12 * s, 600, DIM, a * cl, tracking=3 * s)
+    def arrowheads(dr, fp, k):
+        for tri in tris:
+            dr.polygon([fp(*q) for q in tri], fill=(*INK, 255))
 
-    # title block, bottom right
-    tb_x0, tb_y0 = x1 - 600 * s, y1 - 300 * s
-    tb_x1, tb_y1 = x1 - 34 * s, y1 - 34 * s
-    tp = ramp(t, 0.5, 0.6)
-    rows = [
-        ("PART", d["name"]),
-        ("NO.", f"{d['no']}   ·   SHEET {g['sheet'] + 1} OF {g['of']}"),
-        ("SOURCE", f"cad/{d['module']}.py  ·  printed()"),
-        ("MATERIAL", f"PETG  ·  ≈{d['mass']:.0f} g"),
-        ("ENVELOPE", "{:.1f} × {:.1f} × {:.1f} mm".format(*size)),
-        ("PRINT BED", f"needs {d['bed']:.0f} mm  ·  fits {ctx.scene['facts']['bed']}"),
-        ("B-REP", f"{d['faces']} faces  ·  {d['edges']} edges"),
-        ("DRAWN", "build123d 0.13.0  ·  HLR"),
+    if dp > 0:
+        lines_layer(out, full, dsegs, dp, sharp=True)
+        crisp(out, full, arrowheads, dp)
+        for kind, p0, p1, edge, label in dims:
+            if kind == "h":
+                text(out, (p0 + p1) / 2, edge + off - 1.2 * P, label, "geist", 4.4 * P, 500, INK, dp, anchor="m")  # fmt: skip
+            else:
+                rotated_text(out, edge - off - 2.8 * P, (p0 + p1) / 2, label, "geist", 4.4 * P, 500, INK, dp)  # fmt: skip
+
+    # --- captions, notes, revision table, title block (pre-printed: there from the start)
+    ix0, _, ix1, iy1 = view_box("iso")
+    cap = f"ISOMETRIC VIEW  ({scale_label(sci)})"
+    text(out, (ix0 + ix1) / 2, iy1 + 7 * P, cap, "geist", 3.0 * P, 600, INK, a, anchor="m")
+    notes = [
+        "NOTES",
+        "1.  DIMENSIONS IN MILLIMETRES.",
+        f"2.  MATERIAL PETG, MASS ≈ {d['mass']:.0f} g (budget.py ESTIMATE).",
+        f"3.  FITS A {facts['bed']} mm PRINT BED (NEEDS {d['bed']:.0f} mm).",
+        f"4.  B-REP: {d['faces']} FACES, {d['edges']} EDGES. HIDDEN EDGES BY HLR.",
     ]
-    rh = (tb_y1 - tb_y0) / len(rows)
-    segs = [
+    for i, line in enumerate(notes):
+        size_mm, weight = (3.6, 700) if i == 0 else (3.3, 500)
+        text(out, *m(26, 251 + i * 6.6), line, "geist", size_mm * P, weight, INK, a)
+
+    rv = (300.0, 12.0, 408.0, 30.0)  # revision table, top right
+    frame_segs = [
         (
-            [(tb_x0, tb_y0), (tb_x1, tb_y0), (tb_x1, tb_y1), (tb_x0, tb_y1), (tb_x0, tb_y0)],
-            1.6 * s,
-            WHITE,
-            0.7,
-        )
+            [m(rv[0], rv[1]), m(rv[2], rv[1]), m(rv[2], rv[3]), m(rv[0], rv[3]), m(rv[0], rv[1])],
+            THICK_MM * P,
+            INK,
+            1.0,
+        ),
+        ([m(rv[0], rv[1] + 7), m(rv[2], rv[1] + 7)], THIN_MM * P, INK, 1.0),
     ]
-    segs += [([(tb_x0 + 150 * s, tb_y0), (tb_x0 + 150 * s, tb_y1)], 1.0 * s, WHITE, 0.35)]
-    for i in range(1, len(rows)):
-        yy = tb_y0 + i * rh
-        segs.append(([(tb_x0, yy), (tb_x1, yy)], 1.0 * s, WHITE, 0.25))
-    lines_layer(out, (tb_x0 - 4, tb_y0 - 4, tb_x1 + 4, tb_y1 + 4), segs, a * tp)
-    for i, (key, val) in enumerate(rows):
-        yy = tb_y0 + i * rh + rh * 0.66
-        q = ramp(t, 0.6 + 0.08 * i, 0.5, smooth) * a
-        text(out, tb_x0 + 14 * s, yy, key, "mono", 12 * s, 600, DIM, q, tracking=2 * s)
-        big = i == 0
-        text(
-            out, tb_x0 + 166 * s, yy + (2 * s if big else 0), decode(val, ramp(t, 0.6 + 0.08 * i, 0.7, smooth), f + i),
-            "mono", (19 if big else 15) * s, 700 if big else 500, ORANGE if big else WHITE, q,
-        )  # fmt: skip
+    for x in (312.0, 376.0):
+        frame_segs.append(([m(x, rv[1]), m(x, rv[3])], THIN_MM * P, INK, 1.0))
+    for xc, label in ((rv[0], "REV"), (312.0, "DESCRIPTION"), (376.0, "DATE")):
+        text(out, *m(xc + 1.5, rv[1] + 5), label, "geist", 2.5 * P, 600, THIN, a)
+    for xc, value in ((rv[0], "A"), (312.0, "FIRST ISSUE, FROM CAD"), (376.0, d["date"])):
+        text(out, *m(xc + 1.5, rv[3] - 3.2), value, "geist", 2.9 * P, 500, INK, a)
+
+    tb = (230.0, 223.0, 410.0, 287.0)  # title block (ISO 7200 style), bottom right
+    rows = [223.0, 236.0, 252.0, 263.0, 275.0, 287.0]
+    cells = [  # (x0, x1, row, label, value, value size mm, bold)
+        (230, 290, 0, "OWNER", "HORIZON ARM", 4.2, True),
+        (290, 350, 0, "DOCUMENT TYPE", "DETAIL DRAWING", 3.2, False),
+        (350, 410, 0, "DOCUMENT STATUS", "GENERATED FROM CAD", 3.0, False),
+        (230, 410, 1, "TITLE", d["name"], 6.0, True),
+        (230, 300, 2, "DRAWING NO.", d["no"], 3.6, True),
+        (300, 322, 2, "REV", "A", 3.6, True),
+        (322, 366, 2, "DATE OF ISSUE", d["date"], 3.2, False),
+        (366, 410, 2, "SHEET", f"{g['sheet'] + 1} / {g['of']}", 3.6, False),
+        (230, 270, 3, "MATERIAL", "PETG", 3.4, True),
+        (270, 306, 3, "MASS", f"≈ {d['mass']:.0f} g", 3.4, False),
+        (306, 336, 3, "SCALE", scale_label(sc), 3.4, True),
+        (336, 358, 3, "SIZE", "A3", 3.4, False),
+        (358, 410, 3, "PROJECTION", "", 3.0, False),
+        (230, 330, 4, "SOURCE", f"cad/{d['module']}.py · printed()", 3.0, False),
+        (330, 410, 4, "CREATED WITH", "build123d 0.13.0", 3.0, False),
+    ]
+    frame_segs.append(
+        (
+            [m(tb[0], tb[1]), m(tb[2], tb[1]), m(tb[2], tb[3]), m(tb[0], tb[3]), m(tb[0], tb[1])],
+            0.7 * P,
+            INK,
+            1.0,
+        )
+    )
+    for r in rows[1:-1]:
+        frame_segs.append(([m(tb[0], r), m(tb[2], r)], THIN_MM * P, INK, 1.0))
+    for c0, _c1, r, *_ in cells:
+        if c0 > tb[0]:
+            frame_segs.append(([m(c0, rows[r]), m(c0, rows[r + 1])], THIN_MM * P, INK, 1.0))
+    # the third-angle projection symbol: a truncated cone, its end view on the right
+    c0, r = 358, 3
+    cy = (rows[r] + rows[r + 1]) / 2 + 1.0
+    cx = c0 + 18
+    cone = [m(cx - 9, cy - 3.2), m(cx - 1, cy - 1.8), m(cx - 1, cy + 1.8), m(cx - 9, cy + 3.2)]
+    frame_segs.append((cone + [cone[0]], THIN_MM * P * 1.6, INK, 1.0))
+    for rr in (1.8, 3.2):
+        ring_pts = [
+            m(cx + 7 + rr * math.cos(u), cy + rr * math.sin(u))
+            for u in np.linspace(0, 2 * math.pi, 48)
+        ]
+        frame_segs.append((ring_pts, THIN_MM * P * 1.6, INK, 1.0))
+    for c in chain([m(cx - 11, cy), m(cx + 12, cy)], P * 0.45):
+        frame_segs.append((c, THIN_MM * P, THIN, 1.0))
+    lines_layer(out, full, frame_segs, a, sharp=True)
+    for c0, _c1, r, label, value, size_mm, bold in cells:
+        text(out, *m(c0 + 1.5, rows[r] + 3.2), label, "geist", 2.3 * P, 600, THIN, a)
+        base = rows[r + 1] - (3.0 if size_mm > 4 else 2.3)
+        if label == "OWNER":
+            rect(out, *m(c0 + 1.5, base - 2.2), *m(c0 + 5.5, base - 1.5), ORANGE, a)
+            text(out, *m(c0 + 7, base), value, "display", size_mm * 0.8 * P, 600, INK, a)
+        elif value:
+            color = ORANGE if label == "TITLE" else INK
+            text(
+                out, *m(c0 + 1.5, base), value, "geist", size_mm * P, 700 if bold else 500, color, a
+            )
 
 
 def style_status(out, g, t, dur, f, ctx):
@@ -820,6 +969,124 @@ def style_timelapse(out, g, t, dur, f, ctx):
                 q,
                 anchor="m",
             )
+        if ev.get("victim") and 0 <= u < 1.9:  # a capture: where the taken piece went
+            q = ramp(u, 0.1, 0.25) * (1 - ramp(u, 1.5, 0.4))
+            slot_callout(out, ctx, f, ev, q, (w / 2, h - 52 * s))
+
+
+KINDS = {"K": "KING", "Q": "QUEEN", "R": "ROOK", "B": "BISHOP", "N": "KNIGHT", "P": "PAWN"}
+
+
+def victim_name(ev):
+    v = ev["victim"]
+    return f"{v['color'].upper()} {KINDS[v['kind']]}"
+
+
+def slot_callout(out, ctx, f, ev, q, line_at=None):
+    """Brackets on the storage slot a captured piece went to, a leader, and (at
+    line_at, centred) the line CAPTURED · WHITE ROOK → RAIL SLOT L1."""
+    if q <= 0:
+        return
+    s = ctx.s
+    box = square_box(ctx, f, ev["taken"], grow=1.15)
+    pad = (1 - clamp(q * 1.5)) * 30 * s
+    brackets(out, (box[0] - pad, box[1] - pad, box[2] + pad, box[3] + pad), s, ORANGE, q, w=2.6)
+    pulse = (q * 2) % 1
+    cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+    ring(out, cx, cy, (box[2] - box[0]) * (0.6 + 0.5 * pulse), 1.4 * s, ORANGE, q * (1 - pulse))
+    label = f"CAPTURED  ·  {victim_name(ev)}  →  {slot_name(ev['taken'])}"
+    if line_at:
+        x, y = line_at
+        tw = width(label, "mono", round(19 * s), 700, 2 * s)
+        rect(out, x - tw / 2 - 14 * s, y - 24 * s, x + tw / 2 + 14 * s, y + 10 * s, ORANGE, q)
+        text(out, x, y, label, "mono", 19 * s, 700, (20, 12, 6), q, tracking=2 * s, anchor="m")
+    else:
+        lx, ly = box[2] + 22 * s, cy
+        tw = width(label, "mono", round(17 * s), 700, 2 * s)
+        panel(out, lx - 12 * s, ly - 18 * s, lx + tw + 12 * s, ly + 16 * s, s, q)
+        text(out, lx, ly + 6 * s, label, "mono", 17 * s, 700, ORANGE, q, tracking=2 * s)
+
+
+def style_detect(out, g, t, dur, f, ctx):
+    """The robot's camera sees the human move (g["move"]): it waits, the frame flashes,
+    the move is boxed, and a capture is followed to its rail slot."""
+    s, (w, h) = ctx.s, ctx.size
+    e = exit_(t, dur, 0.3)
+    a = ramp(t, 0, 0.3) * (1 - e)
+    ev = next(x for x in ctx.scene["events"] if x["kind"] == "human" and x["move"] == g["move"])
+    first = f - round(t * ctx.fps)
+    t_snap = (ev["frame"] - first) / ctx.fps if ev["frame"] is not None else dur
+    after = t - t_snap
+    m = 44 * s
+    corners(out, (m, m, w - m, h - m), s, WHITE, 0.6 * a)
+    blink = 0.5 + 0.5 * math.cos(t * 7)
+    dot(out, m + 26 * s, m + 36 * s, 6 * s, RED_DOT, a * blink)
+    text(
+        out,
+        m + 42 * s,
+        m + 42 * s,
+        "REC   CAM 01   OVERHEAD",
+        "mono",
+        16 * s,
+        600,
+        WHITE,
+        a,
+        tracking=3 * s,
+    )
+    text(out, w - m - 22 * s, m + 42 * s, f"F {f + 1:04d}", "mono", 16 * s, 500, DIM, a, anchor="r")
+    if after < 0:
+        p = 0.5 + 0.5 * math.cos(t * 5)
+        text(
+            out,
+            m + 26 * s,
+            h - m - 34 * s,
+            "WAITING FOR THE HUMAN",
+            "mono",
+            18 * s,
+            700,
+            SOFT,
+            a * p,
+            tracking=3 * s,
+        )
+        return
+    if after < 0.2:  # the shutter
+        rect(out, 0, 0, w, h, (255, 255, 255), 0.6 * (1 - after / 0.2))
+    q = ramp(after, 0.1, 0.35) * (1 - e)
+    src, dst = ev["move"][:2], ev["move"][2:]
+    b0, b1 = square_box(ctx, f, src), square_box(ctx, f, dst)
+    dashed(out, b0, s, WHITE, 0.8 * q)
+    brackets(out, b1, s, ORANGE, q)
+    c0 = ((b0[0] + b0[2]) / 2, (b0[1] + b0[3]) / 2)
+    c1 = ((b1[0] + b1[2]) / 2, (b1[1] + b1[3]) / 2)
+    grow = ramp(after, 0.2, 0.5, smooth)
+    polyline(
+        out, [c0, (c0[0] + (c1[0] - c0[0]) * grow, c0[1] + (c1[1] - c0[1]) * grow)], 2 * s, WHITE, q
+    )
+    text(
+        out,
+        m + 26 * s,
+        h - m - 74 * s,
+        "MOVE DETECTED",
+        "mono",
+        16 * s,
+        700,
+        ORANGE,
+        q,
+        tracking=4 * s,
+    )
+    text(
+        out,
+        m + 26 * s,
+        h - m - 30 * s,
+        decode(g["text"], ramp(after, 0.2, 0.5, smooth), f),
+        "mono",
+        38 * s,
+        700,
+        WHITE,
+        q,
+    )
+    if ev.get("victim"):
+        slot_callout(out, ctx, f, ev, ramp(after, 0.5, 0.4) * (1 - e))
 
 
 def style_movelog(out, g, t, dur, f, ctx):
@@ -834,12 +1101,18 @@ def style_movelog(out, g, t, dur, f, ctx):
         evs = [ev for ev in ctx.scene["events"] if ev["move"] == uci and ev["who"] == who]
         if evs and game_t >= evs[-1]["t"]:
             done.append((num, san, evs[-1]["t"]))
-    if not done:
-        done = []
     shown = done[-5:]
+    taken = {"arm": [], "human": []}  # the captured pieces so far, by who took them
+    for ev in ctx.scene["events"]:
+        if (
+            ev.get("victim")
+            and game_t >= ev["t"]
+            and ev["taken"] not in [x[0] for x in taken[ev["who"]]]
+        ):
+            taken[ev["who"]].append((ev["taken"], ev["victim"]["kind"]))
     x1, y0 = w - 104 * s, 104 * s
     x0 = x1 - 330 * s
-    height = 70 * s + max(1, len(shown)) * 44 * s
+    height = 70 * s + max(1, len(shown)) * 44 * s + 92 * s
     panel(out, x0, y0, x1, y0 + height, s, a)
     text(
         out,
@@ -885,6 +1158,24 @@ def style_movelog(out, g, t, dur, f, ctx):
             )
         if current:
             rect(out, x0, y - 26 * s, x0 + 3 * s, y + 6 * s, ORANGE, a)
+    yt = y0 + 70 * s + max(1, len(shown)) * 44 * s + 10 * s
+    rect(out, x0 + 20 * s, yt, x1 - 20 * s, yt + 1 * s, (255, 255, 255), 0.15 * a)
+    for i, (who, label) in enumerate((("arm", "HORIZON TOOK"), ("human", "HUMAN TOOK"))):
+        y = yt + 34 * s + i * 32 * s
+        text(out, x0 + 26 * s, y, label, "mono", 13 * s, 700, DIM, a, tracking=2 * s)
+        pieces = "  ".join(KINDS[k] for _, k in taken[who]) or "–"
+        text(
+            out,
+            x0 + 156 * s,
+            y,
+            pieces,
+            "mono",
+            13 * s,
+            700,
+            ORANGE if taken[who] else DIM,
+            a,
+            tracking=1 * s,
+        )
 
 
 def style_specline(out, g, t, dur, f, ctx):
@@ -910,5 +1201,6 @@ STYLES = {
     "capture": style_capture,
     "timelapse": style_timelapse,
     "movelog": style_movelog,
+    "detect": style_detect,
     "specline": style_specline,
 }
