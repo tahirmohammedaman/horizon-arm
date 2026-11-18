@@ -9,7 +9,8 @@
 Options:
     --frames A-B     render only these frames (1-based); the cut needs them all
     --at F,F,...     stills at these frames instead of one per shot
-    --music FILE     soundtrack (default: the first audio file in video/music/)
+    --music FILE     soundtrack (default: the first audio file in video/music/, else
+                     the score sound.py generates from the timeline)
     --no-music       silent cut
     --skip-export    reuse video/build/scene/ (CAD unchanged since the last run)
 
@@ -39,6 +40,7 @@ BUILD = HERE / "build"
 MUSIC = HERE / "music"
 AUDIO = (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac")
 FINAL = HERE / "out" / "horizon-arm.mp4"
+SCORE = BUILD / "sound" / "horizon-arm-score.wav"  # written by sound.py
 PREVIEW = BUILD / "preview.mp4"
 
 
@@ -88,7 +90,8 @@ def scene():
 
 def stamp(quality):
     h = hashlib.sha1(quality.encode())
-    for f in (BUILD / "scene" / "scene.json", *sorted((HERE / "blender").glob("*.py"))):
+    scripts = (HERE / "cameras.py", *sorted((HERE / "blender").glob("*.py")))
+    for f in (BUILD / "scene" / "scene.json", *scripts):
         h.update(f.read_bytes())
     return h.hexdigest()
 
@@ -107,12 +110,16 @@ def frames_dir(quality):
 
 
 def music(a):
+    """--music, else the first track in video/music/, else the generated score."""
     if a.no_music:
         return None
     if a.music:
         return str(Path(a.music).resolve())
     found = sorted(p for p in MUSIC.glob("*") if p.suffix.lower() in AUDIO)
-    return str(found[0]) if found else None
+    if found:
+        return str(found[0])
+    run([sys.executable, str(HERE / "sound.py")], "soundtrack")
+    return str(SCORE)
 
 
 def contact_sheet(files, names, out):
@@ -134,7 +141,7 @@ def cut(quality, a):
         return
     out = FINAL if quality == "final" else PREVIEW
     track = music(a)
-    print(f"--- music: {track or 'none (put a track in video/music/)'}")
+    print(f"--- music: {track or 'none'}")
     options = ["--frames", str(folder), "--titles", str(BUILD / "titles" / quality)]
     options += ["--out", str(out), "--fps", str(s["fps"])] + (["--music", track] if track else [])
     run(blender("edit.py", *options), "cut")
@@ -150,6 +157,7 @@ def pack(a):
     files = {f"{root}/{f.name}": f for f in (HERE / "pack").iterdir()}
     for f in (HERE / "blender").glob("*.py"):
         files[f"{root}/video/blender/{f.name}"] = f
+    files[f"{root}/video/cameras.py"] = HERE / "cameras.py"
     for f in (BUILD / "scene").iterdir():
         files[f"{root}/video/build/scene/{f.name}"] = f
     for f in (BUILD / "titles" / "final").rglob("*"):
@@ -169,7 +177,8 @@ def pack(a):
             z.writestr(info, f.read_bytes())
         z.writestr(
             f"{root}/video/music/README.txt",
-            "Put the soundtrack here (mp3, wav, flac, ogg, m4a, aac).\n",
+            "The soundtrack. horizon-arm-score.wav is the generated score; to use your own\n"
+            "track instead, delete it and put yours here (mp3, wav, flac, ogg, m4a, aac).\n",
         )
     print(
         f"pack: {out.relative_to(HERE.parent)} ({out.stat().st_size / 1e6:.0f} MB, music: {track or 'none'})"
@@ -225,6 +234,8 @@ def main():
             ),
             "stills",
         )
+        at = ",".join(str(f) for _, f in picks)
+        run([*py, str(HERE / "titles.py"), "--quality", a.quality, "--at", at], "graphics")
         files = [out / f"still_{f:04d}.png" for _, f in picks]
         contact_sheet(files, [f"{name}  ({f})" for name, f in picks], BUILD / "stills.jpg")
         print(f"stills: {out.relative_to(HERE.parent)}, contact sheet: build/stills.jpg")

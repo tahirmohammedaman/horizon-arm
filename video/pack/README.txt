@@ -7,7 +7,9 @@ CAD scene and motion, the finished titles, and the Blender scripts. Made by
 design or storyboard change.
 
 1. Install Blender 5.x (made with 5.3): https://www.blender.org/download/
-2. Optional: put the soundtrack in video/music/ (mp3, wav, flac, ogg, m4a).
+2. The soundtrack is video/music/horizon-arm-score.wav (a generated score with
+   the sound effects). To use your own track instead, delete that file and put
+   yours in video/music/ (mp3, wav, flac, ogg, m4a).
 3. Run:
      Windows:  double-click render.bat
      Linux:    ./render.sh

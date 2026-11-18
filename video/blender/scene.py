@@ -26,8 +26,10 @@ from bpy_extras import anim_utils
 from mathutils import Matrix, Vector
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent)]
 import look
+
+import cameras
 
 VIDEO = HERE.parent
 BUILD = VIDEO / "build"
@@ -121,115 +123,39 @@ def empty(name, parent=None):
 # --- Cameras -----------------------------------------------------------------------------
 
 
-def ease(u, kind):
-    u = min(1.0, max(0.0, u))
-    if kind == "linear":
-        return u
-    if kind == "out":
-        return 1 - (1 - u) ** 3
-    return u * u * u * (10 - 15 * u + 6 * u * u)
-
-
-class Points:
-    """Resolves storyboard points (already resolved to mm or a track by export)."""
-
-    def __init__(self, scene):
-        self.tracks = {k: np.asarray(v) for k, v in scene["tracks"].items() if k in MOVING}
-        self.pieces = {k: np.asarray(v) for k, v in scene["piece_tracks"].items()}
-
-    def at(self, spec, frames):
-        """(len(frames), 3) array in metres."""
-        if isinstance(spec, list):
-            return np.tile(np.asarray(spec) * M, (len(frames), 1))
-        name, off = spec["track"], np.asarray(spec["off"])
-        if name in self.tracks:
-            base = self.tracks[name][frames, :3]
-        elif name[6:] in self.pieces:
-            base = self.pieces[name[6:]][frames, :3]
-        else:
-            base = np.tile(spec["static"][:3], (len(frames), 1))
-        return (base + off) * M
-
-
-def smooth(path, seconds, fps):
-    """Centred moving average (a camera operator lagging a little)."""
-    k = int(seconds * fps)
-    if k < 1:
-        return path
-    pad = np.pad(path, ((k, k), (0, 0)), mode="edge")
-    kernel = np.hanning(2 * k + 3)[1:-1]
-    kernel /= kernel.sum()
-    return np.stack([np.convolve(pad[:, i], kernel, mode="valid") for i in range(3)], 1)
-
-
-def look_at(pos, target, up):
-    fwd = (target - pos).normalized()
-    up = Vector(up)
-    if abs(fwd.dot(up)) > 0.999:
-        up = Vector((0, 1, 0))
-    x = fwd.cross(up).normalized()
-    y = x.cross(fwd)
-    return Matrix((x, y, -fwd)).transposed().to_4x4()
-
-
-def shot_camera(shot, first, count, points, fps):
-    """A camera object keyed over its shot's frames [first, first+count)."""
+def shot_camera(shot, first, count, paths):
+    """A camera object keyed over its shot's frames [first, first+count), from the
+    path cameras.py computed (the same one titles.py projects with)."""
     spec = shot["camera"]
     data = bpy.data.cameras.new(shot["name"])
-    data.sensor_width = 36.0
+    data.sensor_width = cameras.SENSOR
+    data.sensor_fit = "HORIZONTAL"
     data.clip_start, data.clip_end = 0.01, 40.0
     data.dof.use_dof = True
     data.dof.aperture_fstop = spec["fstop"]
     data.dof.aperture_blades = 7
     cam = link(bpy.data.objects.new(f"cam {shot['name']}", data))
-    frames = np.arange(first, first + count)
-    w = np.array([ease(i / max(1, count - 1), spec["ease"]) for i in range(count)])[:, None]
-
-    def track(pair, lag=0.0):
-        a, b = points.at(pair[0], frames), points.at(pair[1], frames)
-        return smooth(a + (b - a) * w, lag, fps)
-
-    target = track(spec["target"], spec["smooth"])
-    if "orbit" in spec:
-        o = spec["orbit"]
-        centre = np.asarray(o["center"]) * M
-        az = np.radians(o["az"][0] + (o["az"][1] - o["az"][0]) * w[:, 0])
-        r = o["radius"] * M
-        pos = np.stack(
-            [
-                centre[0] + r * np.sin(az),
-                centre[1] + r * np.cos(az),
-                np.full(count, centre[2] + o["height"] * M),
-            ],
-            1,
+    span = slice(first, first + count)
+    rots, prev = [], None
+    for m in paths["rot"][span]:
+        rot = (
+            Matrix(m.tolist()).to_euler("XYZ", prev) if prev else Matrix(m.tolist()).to_euler("XYZ")
         )
-    else:
-        pos = track(spec["pos"], spec["smooth"])
-    focus = track(spec["focus"], spec["smooth"] * 0.5)
-    lens = spec["lens"][0] + (spec["lens"][1] - spec["lens"][0]) * w[:, 0]
-    up = spec["up"] or (0, 0, 1)
-
-    locs, rots, dists, prev = [], [], [], None
-    for i in range(count):
-        p, t = Vector(pos[i]), Vector(target[i])
-        rot = look_at(p, t, up).to_euler("XYZ", prev) if prev else look_at(p, t, up).to_euler("XYZ")
-        prev = rot
-        locs.append(p)
         rots.append(rot)
-        fwd = (t - p).normalized()
-        dists.append(max(0.02, (Vector(focus[i]) - p).dot(fwd)))
+        prev = rot
     f0 = first + 1  # Blender frames are 1-based
+    pos = paths["pos"][span]
     for i in range(3):
-        bake(cam, "location", [v[i] for v in locs], i, f0)
+        bake(cam, "location", pos[:, i], i, f0)
         bake(cam, "rotation_euler", [r[i] for r in rots], i, f0)
-    bake(data, "lens", lens, 0, f0)
-    bake(data, "dof.focus_distance", dists, 0, f0)
+    bake(data, "lens", paths["lens"][span], 0, f0)
+    bake(data, "dof.focus_distance", paths["focus"][span], 0, f0)
     return cam
 
 
 # --- Build -------------------------------------------------------------------------------
 
-MOVING = ("pod", "link1", "link2", "effector")
+MOVING = cameras.MOVING
 
 
 def light_levels(cues, n, fps):
@@ -318,7 +244,7 @@ def build(scene_json, meshes):
     look.world(haze=0.003)
     look.cyclorama(mats)
     lamp = Vector(s["anchors"]["lamp"]) * M
-    look.rig(mats, lamp)
+    look.rig(mats, lamp, Vector(s["anchors"]["mate"]) * M)
     levels = light_levels(s["lights"], n, fps)
     magnet = np.convolve(np.asarray(tr["magnet"]), np.ones(5) / 5, mode="same")
     levels["nose"] = levels.get("power", np.zeros(n)) * (1 + 3 * magnet)
@@ -328,11 +254,11 @@ def build(scene_json, meshes):
             bake(id_data, path, level * scale)
 
     # Cameras: one per shot, switched by timeline markers.
-    points = Points(s)
+    paths = cameras.film_paths(s)
     first = 0
     for shot in s["shots"]:
         count = round(shot["duration"] * fps)
-        cam = shot_camera(shot, first, count, points, fps)
+        cam = shot_camera(shot, first, count, paths)
         marker = scene.timeline_markers.new(shot["name"], frame=first + 1)
         marker.camera = cam
         if first == 0:

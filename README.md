@@ -86,7 +86,9 @@ cad/
 video/
   storyboard.py    the launch film, shot by shot (cameras, titles, lights, the game)
   export_scene.py  CAD -> meshes + frame-by-frame motion for Blender
-  titles.py        title cards as PNG frames
+  cameras.py       the camera paths, shared by Blender and the graphics
+  titles.py        motion graphics as PNG frames (titles, callouts, HUD)
+  sound.py         the soundtrack, synthesised from the timeline
   make.py          one command: export, render, titles, cut to MP4
   blender/         scene.py (build + render), look.py (materials, lights), edit.py (the cut)
   music/           drop the soundtrack here (not committed)

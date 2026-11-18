@@ -55,10 +55,11 @@ def main():
     titles = Path(a.titles)
     for i, t in enumerate(json.loads((titles / "index.json").read_text())):
         files = sorted((titles / t["dir"]).glob("*.png"))
-        strip = image_strip(strips, t["dir"], files, 2 + i % 2, t["start"])
+        strip = image_strip(strips, t["dir"], files, 2 + i, t["start"])
         strip.blend_type = "ALPHA_OVER"
 
-    fade = strips.new_effect("fade", "COLOR", 6, frame_start=1, length=n)
+    top = 3 + len(json.loads((titles / "index.json").read_text()))
+    fade = strips.new_effect("fade", "COLOR", top, frame_start=1, length=n)
     fade.color = (0, 0, 0)
     fade.blend_type = "ALPHA_OVER"
     for frame, alpha in ((1, 0.0), (n - a.fps, 0.0), (n, 1.0)):
@@ -67,7 +68,7 @@ def main():
 
     ff = scene.render.ffmpeg
     if a.music:
-        music = strips.new_sound("music", a.music, 7, 1)
+        music = strips.new_sound("music", a.music, top + 1, 1)
         music.frame_final_end = min(music.frame_final_end, n + 1)
         for frame, volume in ((1, 1.0), (n - 2 * a.fps, 1.0), (n, 0.0)):
             music.volume = volume

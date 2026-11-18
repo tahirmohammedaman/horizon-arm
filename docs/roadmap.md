@@ -60,9 +60,12 @@ These decide numbers the CAD currently assumes. Each needs only a few parts.
 
 ## Launch film (`video/`)
 
-Phase 1 is done (2026-11-17): the whole pipeline from CAD to MP4, with all twelve
-shots, the titles and the capture move. How it works and how to change it:
-`video/README.md`.
+Phase 1 is done (2026-11-17): the whole pipeline from CAD to MP4. Phase 1b
+(same day): the Opera Game finale (16. Qb8+!! Nxb8 17. Rd8#, the human's reply
+seen by the robot's camera), a speed ramp into the mate, and a motion-graphics
+package in `titles.py` (new type, animated titles, HUD), and a generated
+soundtrack (`sound.py`: score and effects synced to the timeline). How it works
+and how to change it: `video/README.md`.
 
 - Preview: `uv run video/make.py preview` renders 960x540 in about 20 minutes on
   this laptop's iGPU (0.6 s a frame), then cuts it in about 25 s.
@@ -75,14 +78,13 @@ Phase 2:
 
 1. Render the final on the 4060 and watch it at full size. Look for: the
    orange glow level, the explode shot (busy mid-flight; tune EXPLODE and the
-   stagger), the framing of game_take (plinth fills the right of the frame) and
-   game_eye (the pod blurs past at the left).
-2. Music: drop the track in `video/music/` (or the pack's), then re-cut
-   (`make.py edit --quality final`, or re-run the launcher). Nudge shot durations
-   onto the beat in `storyboard.py`.
-3. A vision HUD on the robot's-eye shot (detected crowns, the square grid, the
-   move arrow), drawn by `titles.py` from the real camera position and FOV.
-4. Optional: a 9:16 social cut, a few Cycles hero stills, the human's reply.
+   stagger), and game_eye (the pod blurs past at the left, and the overhead
+   board is bright under the ring light).
+2. Music: the generated score is a placeholder that is in sync. For a real track,
+   drop it in `video/music/` (or replace the pack's), then re-cut (`make.py edit
+   --quality final`, or re-run the launcher). Nudge shot durations onto the beat
+   in `storyboard.py`.
+3. Optional: a 9:16 social cut, a few Cycles hero stills.
 
 ## Later: software
 

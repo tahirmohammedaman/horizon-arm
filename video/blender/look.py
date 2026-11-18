@@ -248,9 +248,9 @@ def light(name, kind, location, target, energy, color=(1, 1, 1), size=(1.0, 1.0)
     return obj
 
 
-def rig(mats: Materials, lamp_xyz: Vector):
-    """Key, top, two rim strips, a low orange kicker, and the camera lamp's ring light.
-    Their energies are the level at channel value 1."""
+def rig(mats: Materials, lamp_xyz: Vector, mate_xyz: Vector):
+    """Key, top, two rim strips, a low orange kicker, the camera lamp's ring light,
+    and a hot spot on the mated king. Their energies are the level at channel value 1."""
     cool, warm = (0.86, 0.93, 1.0), (1.0, 0.9, 0.8)
     rigs = {
         "key": [
@@ -276,7 +276,22 @@ def rig(mats: Materials, lamp_xyz: Vector):
                 volume=1.0,
             )
         ],
+        "mate": [
+            light(
+                "mate spot",
+                "SPOT",
+                mate_xyz + Vector((0.18, 0.32, 0.55)),
+                mate_xyz,
+                30,
+                ORANGE,
+                volume=1.6,
+            )
+        ],
     }
+    mate = rigs["mate"][0].data
+    mate.spot_size = math.radians(16)
+    mate.spot_blend = 0.6
+    mate.shadow_soft_size = 0.01
     spot = rigs["ring"][0].data
     spot.spot_size = math.radians(64)
     spot.spot_blend = 0.35

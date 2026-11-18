@@ -214,31 +214,109 @@ def parse_fen(fen):
     return squares
 
 
-def game_transfers(squares):
-    """(src, dst, kind, piece id) per pick-and-place for SB.MOVES; captures go to free pockets."""
+FULL_SET = {"K": 1, "Q": 1, "R": 2, "B": 2, "N": 2, "P": 8}
+
+
+def with_captured(squares):
+    """The board plus the pieces already taken before the film's position: the arm's
+    captures (the human's colour) in its fans, the human's in the rails."""
+    arm = C.ARM_PLAYS
+    out = dict(squares)
+    fans = [n for n in fan_names() if n not in out]
+    rails = [n for n in rail_names() if n not in out]
+    for color in ("white", "black"):
+        store = rails if color == arm else fans
+        have = [k for c, k in squares.values() if c == color]
+        for kind, count in FULL_SET.items():
+            for _ in range(count - have.count(kind)):
+                out[store.pop(0)] = (color, kind)
+    return out
+
+
+def fan_names():
+    return [f"cap{s}{i}" for s in "LR" for i in range(1, 9)]
+
+
+def rail_names():
+    return [f"rail{s}{i}" for s in "LR" for i in range(1, C.RAIL_SLOTS + 1)]
+
+
+def game_plan(squares):
+    """Play SB.GAME from the start position.
+
+    Returns (keyframes, arm transfers, snaps, events):
+      keyframes  (time, theta1, theta2, z, holding), the arm's moves end to end; between
+                 them it waits on its dock while the human thinks (SB.HUMAN_THINKS)
+      arm transfers  (src, dst, kind, piece id) per pick-and-place, in magnet order
+      snaps      (time, [(piece id, dst, colour)]): the human's moves, which happen at
+                 once (the film only ever sees them through a cut or the robot's camera)
+      events     {"t", "who", "kind" ("drop" | "human"), "move", "square", "taken" (the
+                 storage slot of a captured piece)} for the titles
+    A capture takes the victim off first: the arm's go to its fans, the human's to the rails.
+    """
     occupied = dict(squares)
-    pockets = [n for n in (f"cap{s}{i}" for s in "LR" for i in range(1, 9)) if n not in occupied]
+    fans = [n for n in fan_names() if n not in occupied]
+    rails = [n for n in rail_names() if n not in occupied]
     ids = {sq: sq for sq in occupied}  # piece id = the square it starts the film on
-    transfers = []
-    for move in SB.MOVES:
-        src, dst = animate.split_move(move)
-        if dst in occupied:  # capture: the taken piece goes first
-            pocket = pockets.pop(0)
-            transfers.append((dst, pocket, occupied[dst][1], ids[dst]))
-            occupied[pocket], ids[pocket] = occupied.pop(dst), ids.pop(dst)
-        transfers.append((src, dst, occupied[src][1], ids[src]))
+    p1, p2, park_z = C.PARK
+    keyframes, arm_steps, snaps, events, t0 = [], [], [], [], 0.0
+
+    def go(src, dst):
         occupied[dst], ids[dst] = occupied.pop(src), ids.pop(src)
-    return transfers
+
+    for who, move in SB.GAME:
+        src, dst = animate.split_move(move)
+        steps, slot = [], None
+        if dst in occupied:  # capture: the taken piece goes first
+            slot = (fans if who == "arm" else rails).pop(0)
+            steps.append((dst, slot, occupied[dst][1], ids[dst]))
+            go(dst, slot)
+        steps.append((src, dst, occupied[src][1], ids[src]))
+        go(src, dst)
+        if who == "arm":
+            plan = animate.plan_transfers([(a, b, k) for a, b, k, _ in steps])
+            drops = [f[0] for f, g in itertools.pairwise(plan) if f[4] and not g[4]]
+            for (_, d, _, _), t in zip(steps, drops, strict=True):
+                events.append(
+                    {
+                        "t": t0 + t,
+                        "who": who,
+                        "kind": "drop",
+                        "move": move,
+                        "square": d,
+                        "taken": slot,
+                    }
+                )
+            keyframes += [(t0 + f[0], *f[1:]) for f in plan]
+            arm_steps += steps
+            t0 += plan[-1][0]
+        else:
+            t = t0 + SB.HUMAN_THINKS / 2
+            if not keyframes:
+                keyframes.append((0.0, p1, p2, park_z, False))
+            keyframes += [(t, p1, p2, park_z, False), (t + 1e-3, p1, p2, park_z, False)]
+            snaps.append((t, [(pid, d, occupied[d][0]) for _, d, _, pid in steps]))
+            events.append(
+                {"t": t, "who": who, "kind": "human", "move": move, "square": dst, "taken": slot}
+            )
+            t0 += SB.HUMAN_THINKS
+            keyframes.append((t0, p1, p2, park_z, False))
+    return keyframes, arm_steps, snaps, events
 
 
-def piece_tracks(keyframes, transfers, start):
+def piece_tracks(keyframes, transfers, snaps, start):
     """Pose (x, y, z, rz) of every moving piece at every plan keyframe."""
     poses = {}
     for sq, (color, kind) in start.items():
         poses[sq] = list(pieces.placement(sq, color))
     tracks = {pid: [] for *_, pid in transfers}
+    tracks.update({pid: [] for _, moved in snaps for pid, _, _ in moved})
+    pending = list(snaps)
     held, grip, step = None, None, 0
-    for _, t1, t2, z, holding in keyframes:
+    for tk, t1, t2, z, holding in keyframes:
+        while pending and tk > pending[0][0]:  # the human's move has happened
+            for pid, dst, color in pending.pop(0)[1]:
+                poses[pid] = list(pieces.placement(dst, color))
         loc = arm_locations(t1, t2, z)["effector"]
         ex, ey, ez = loc.position
         ea = group_angles(t1, t2)["effector"]
@@ -256,6 +334,21 @@ def piece_tracks(keyframes, transfers, start):
         for pid, track in tracks.items():
             track.append(list(poses[pid]))
     return tracks
+
+
+def game_clock(speed, u):
+    """Game seconds played u seconds into a shot, at a rate keyed [(t, rate), ...]
+    (linear between keys, held after the last): a speed ramp."""
+    played = 0.0
+    for (ta, ra), (tb, rb) in itertools.pairwise(
+        [*speed, (max(u, speed[-1][0]) + 1, speed[-1][1])]
+    ):
+        if u <= ta:
+            break
+        t = min(u, tb)
+        r_t = ra + (rb - ra) * (t - ta) / (tb - ta)
+        played += (ra + r_t) / 2 * (t - ta)
+    return played
 
 
 # --- The film's timeline -----------------------------------------------------------------
@@ -308,7 +401,7 @@ def timeline(keyframes, ptracks):
     n = round(sum(s["duration"] for s in SB.SHOTS) * SB.FPS)
     starts = np.cumsum([0] + [s["duration"] for s in SB.SHOTS])
     frames = {g: [] for g in MOVING}
-    frames.update({"lift": [], "magnet": [], "explode": [], "shot": []})
+    frames.update({"lift": [], "magnet": [], "explode": [], "shot": [], "game": []})
     piece_frames = {pid: [] for pid in ptracks}
     game_time = 0.0  # the board shows the game as far as the film has played it
     for f in range(n):
@@ -327,7 +420,7 @@ def timeline(keyframes, ptracks):
                 if problems(check[0], check[1], low=False):
                     raise SystemExit(f"shot {shot['name']}: {problems(check[0], check[1])}")
         else:
-            game_time = arm["start"] + u
+            game_time = arm["start"] + game_clock(arm["speed"], u)
             (t1, t2, z, holding), _, _ = sample(keyframes, game_time)
         locs, turns = arm_locations(t1, t2, z), group_angles(t1, t2)
         for g in MOVING:
@@ -337,6 +430,7 @@ def timeline(keyframes, ptracks):
         frames["magnet"].append(1.0 if holding else 0.0)
         frames["explode"].append(keyed(shot["explode"], u))
         frames["shot"].append(k)
+        frames["game"].append(game_time if arm["kind"] == "game" else -1.0)
         _, i, w = sample(keyframes, game_time)
         for pid, track in ptracks.items():
             a, b = track[i], track[min(i + 1, len(track) - 1)]
@@ -354,6 +448,7 @@ def anchors():
         "dock": (*C.DOCK_XY, C.PLINTH_H + C.DOCK_H),
         "lamp": (0.0, C.CAMERA_Y, C.CAMERA_Z),
         "spine_top": (0.0, C.SPINE_Y, C.SPINE_H),
+        "mate": (*target_xy(SB.MATE_SQUARE), C.BOARD_T + C.PIECE_H["K"] * 0.6),
     }
 
 
@@ -388,7 +483,6 @@ def facts(n_printed):
         "targets": f"{reachable}",
         "printed": f"{n_printed}",
         "square": f"{C.SQUARE:.0f}",
-        "move": SB.MOVE_LABEL,
     }
 
 
@@ -419,16 +513,24 @@ def main():
     for kind in C.PIECE_H:
         meshes.add(f"piece_{kind}_body", pieces.body(kind))
         meshes.add(f"piece_{kind}_cap", pieces.cap(kind))
-    start = pieces.with_spare_queen(parse_fen(SB.FEN))
+    start = pieces.with_spare_queen(with_captured(parse_fen(SB.FEN)))
     piece_list = [
         {"id": sq, "color": color, "kind": kind, "pose": list(pieces.placement(sq, color))}
         for sq, (color, kind) in start.items()
     ]
 
-    transfers = game_transfers(start)
-    keyframes = animate.plan_transfers([(s, d, k) for s, d, k, _ in transfers])
-    ptracks = piece_tracks(keyframes, transfers, start)
+    keyframes, transfers, snaps, events = game_plan(start)
+    ptracks = piece_tracks(keyframes, transfers, snaps, start)
     n, frames, piece_frames = timeline(keyframes, ptracks)
+    for e in events:  # the first film frame that shows each event (None: never on screen)
+        e["frame"] = next(
+            (
+                f
+                for f, g in enumerate(frames["game"])
+                if g >= e["t"] and f and frames["game"][f - 1] < e["t"]
+            ),
+            None,
+        )
 
     n_printed = sum(len(m.printed()) for m in export.PARTS.values())
     numbers = facts(n_printed)
@@ -441,7 +543,12 @@ def main():
         if "orbit" in cam:
             cam["orbit"] = {**cam["orbit"], "center": resolve(cam["orbit"]["center"], start)}
         titles = [
-            {**t, "text": t["text"].format(**numbers), "sub": t["sub"].format(**numbers)}
+            {
+                **t,
+                "text": t["text"].format(**numbers),
+                "sub": t["sub"].format(**numbers),
+                "pin": resolve(t["pin"], start) if t.get("pin") else None,
+            }
             for t in s["titles"]
         ]
         shots.append({**s, "camera": cam, "titles": titles})
@@ -460,6 +567,8 @@ def main():
         "pieces": piece_list,
         "transfers": [list(t) for t in transfers],
         "game_length": keyframes[-1][0],
+        "events": events,
+        "targets": {name: [*xy, animate.stand_z(name)] for name, xy in all_targets().items()},
         "shots": shots,
         "lights": SB.LIGHTS,
         "anchors": anchors(),
@@ -474,6 +583,10 @@ def main():
         f"{n} frames ({n / SB.FPS:.1f} s), game {keyframes[-1][0]:.1f} s, "
         f"written to {OUT.relative_to(HERE.parent)} in {time.time() - t0:.0f} s"
     )
+    for e in events:
+        print(
+            f"  game {e['t']:5.2f} s  {e['who']:5s} {e['kind']:5s} {e['move']}  frame {e['frame']}"
+        )
 
 
 if __name__ == "__main__":
