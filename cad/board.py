@@ -73,11 +73,17 @@ def board() -> list:
     for f in FILES:
         x = square_xy(f + "1")[0]
         y = near_y if C.ARM_PLAYS == "white" else C.BASE_TO_BOARD + C.BOARD_W - C.BORDER / 2
-        labels.append(Pos(x, y, C.BOARD_T) * extrude(Text(f, 7, font=C.LABEL_FONT), 0.4))
+        labels.append(
+            Pos(x, y, C.BOARD_T)
+            * extrude(Text(f, 7, font=C.LABEL_FONT, font_path=C.LABEL_FONT_PATH), 0.4)
+        )
     for r in range(1, 9):
         y = square_xy(f"a{r}")[1]
         x = left_x if C.ARM_PLAYS == "white" else -left_x
-        labels.append(Pos(x, y, C.BOARD_T) * extrude(Text(str(r), 7, font=C.LABEL_FONT), 0.4))
+        labels.append(
+            Pos(x, y, C.BOARD_T)
+            * extrude(Text(str(r), 7, font=C.LABEL_FONT, font_path=C.LABEL_FONT_PATH), 0.4)
+        )
 
     return [
         tag(Compound(quads), "board frame (4 quadrants)", C.BOARD_FRAME),
