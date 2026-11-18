@@ -1,9 +1,12 @@
 # Roadmap
 
-## Where it stands (2026-11-17)
+## Where it stands (2026-11-18)
+
+The project moved from the Fedora laptop to the Windows 11 / RTX 4060 laptop on
+2026-11-18 (see `setup.md`); work continues there.
 
 The design was redone from scratch as a spine SCARA. The reasons are in
-`design.md`; the first design is still on `main` at commit `4d3cb3b`.
+`design.md`; the first design is still on `main` at commit `15c982c`.
 
 Done:
 
@@ -67,19 +70,19 @@ package in `titles.py` (new type, animated titles, HUD), and a generated
 soundtrack (`sound.py`: score and effects synced to the timeline). How it works
 and how to change it: `video/README.md`.
 
-- Preview: `uv run video/make.py preview` renders 960x540 in about 20 minutes on
-  this laptop's iGPU (0.6 s a frame), then cuts it in about 25 s.
-- The final render goes to the RTX 4060 laptop: `uv run video/make.py pack`, then
-  copy `video/out/horizon-arm-film.zip` over, unzip it, and run `render.bat`
-  (or `render.sh`). Only Blender 5.x is needed there. A final frame took about
-  4 s here, so expect well under an hour on the 4060.
+- Preview: `uv run video/make.py preview` renders 960x540 (it took about 20
+  minutes on the old Fedora laptop's iGPU, 0.6 s a frame); the cut takes ~25 s.
+- Final: rendered on the RTX 4060 on 2026-11-17/18 from the render pack (`make.py
+  pack`, unzipped, `render.bat`): 2085 frames at about 2.1 s each, 74 min plus a
+  2-minute cut. The MP4 (1920x1080, 30 fps, 69.5 s, AAC stereo) is in
+  `horizon-arm-film/horizon-arm.mp4`. Now that this is the dev machine,
+  `uv run video/make.py final` can render here directly.
 
 Phase 2:
 
-1. Render the final on the 4060 and watch it at full size. Look for: the
-   orange glow level, the explode shot (busy mid-flight; tune EXPLODE and the
-   stagger), and game_eye (the pod blurs past at the left, and the overhead
-   board is bright under the ring light).
+1. Watch the final at full size. Look for: the orange glow level, the explode
+   shot (busy mid-flight; tune EXPLODE and the stagger), and game_eye (the pod
+   blurs past at the left, and the overhead board is bright under the ring light).
 2. Music: the generated score is a placeholder that is in sync. For a real track,
    drop it in `video/music/` (or replace the pack's), then re-cut (`make.py edit
    --quality final`, or re-run the launcher). Nudge shot durations onto the beat

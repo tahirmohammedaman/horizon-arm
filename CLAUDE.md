@@ -65,11 +65,18 @@ change looks: read the JPGs it writes. A big scene takes a few seconds to arrive
 
 ## Environment
 
-- Fedora Silverblue host. Don't layer packages; use the default toolbox
-  (`fedora-toolbox-43`) for any system packages.
-- `uv` is in `~/.local/bin`. The Python 3.13 is uv-managed (pinned in `.python-version`).
-- VS Code is the Flatpak; the OCP CAD Viewer extension listens on 3939.
-- The shell is zsh: avoid bare `=====` in commands (zsh `=cmd` expansion), and
-  `pkill -f <pattern>` can match its own shell.
-- The network can be very slow at times. Large downloads (the OCP wheel is about
+- **The project moved on 2026-11-18** from a Fedora Silverblue laptop to a
+  Windows 11 laptop with an RTX 4060 (the machine that rendered the final film).
+  Work on the Windows host. WSL (`FedoraLinux-43`) is there if something really
+  needs Linux, but nothing has so far. Details: `docs/setup.md`.
+- `uv` is installed with winget. The Python 3.13 is uv-managed (pinned in
+  `.python-version`); the venv's interpreter is `.venv\Scripts\python.exe`.
+- Shells: Git Bash and Windows PowerShell 5.1. The commands in this file work in
+  Git Bash (`OCP_PORT=3940 uv run ...`); in PowerShell set `$env:OCP_PORT` first.
+- Blender 5.3 is in `C:\Program Files\Blender Foundation\Blender 5.3`, and
+  `video/make.py` finds it. ffmpeg/ffprobe are on PATH.
+- VS Code is the normal Windows install; the OCP CAD Viewer extension listens on 3939.
+- Line endings: `.gitattributes` keeps the repo LF (`.bat` files CRLF), and
+  `core.filemode` is false so the Linux exec bits don't show as changes.
+- The network can be slow at times. Large downloads (the OCP wheel is about
   66 MB) may need a retry later.

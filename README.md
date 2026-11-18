@@ -94,7 +94,7 @@ video/
   music/           drop the soundtrack here (not committed)
 docs/
   design.md        design decisions and the reasons for them
-  setup.md         dev environment (Fedora Silverblue, uv, VS Code Flatpak)
+  setup.md         dev environment (Windows 11 + uv; formerly Fedora Silverblue)
   roadmap.md       what comes next
 ```
 
