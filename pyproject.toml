@@ -16,4 +16,5 @@ dev = [
 
 [tool.ruff]
 line-length = 100
-src = ["cad"]
+src = ["cad", "video"]
+extend-exclude = ["video/build"]

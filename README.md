@@ -36,6 +36,9 @@ uv run cad/budget.py                 # masses, torque, speed, stiffness, camera,
 uv run cad/export.py                 # STL + STEP of every printed body -> cad/out/
 ```
 
+The launch film is rendered from the same CAD in Blender: `uv run video/make.py preview`
+(see [video/README.md](video/README.md)).
+
 Before running a script that shows something, open a viewer, either:
 
 - **VS Code:** open this folder, then `Ctrl+Shift+P` → **OCP CAD Viewer: Open viewer**
@@ -80,6 +83,15 @@ cad/
   export.py        STL/STEP export with a print-bed check (CLI)
   render.py        regenerates the pictures in docs/images
   viewer.py        show() wrapper with a helpful message when no viewer is open
+video/
+  storyboard.py    the launch film, shot by shot (cameras, titles, lights, the game)
+  export_scene.py  CAD -> meshes + frame-by-frame motion for Blender
+  cameras.py       the camera paths, shared by Blender and the graphics
+  titles.py        motion graphics as PNG frames (titles, callouts, HUD)
+  sound.py         the soundtrack, synthesised from the timeline
+  make.py          one command: export, render, titles, cut to MP4
+  blender/         scene.py (build + render), look.py (materials, lights), edit.py (the cut)
+  music/           drop the soundtrack here (not committed)
 docs/
   design.md        design decisions and the reasons for them
   setup.md         dev environment (Fedora Silverblue, uv, VS Code Flatpak)

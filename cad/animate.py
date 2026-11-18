@@ -44,23 +44,36 @@ def stand_z(name: str) -> float:
 
 def plan(src: str, dst: str, kind: str) -> list[tuple[float, float, float, float, bool]]:
     """Keyframes (time, theta1, theta2, z, holding) for: dock -> src -> dst -> dock."""
-    (a1, a2), _ = ik(*target_xy(src))
-    (b1, b2), _ = ik(*target_xy(dst))
+    return plan_transfers([(src, dst, kind)])
+
+
+def plan_transfers(
+    transfers: list[tuple[str, str, str]],
+) -> list[tuple[float, float, float, float, bool]]:
+    """Keyframes (time, theta1, theta2, z, holding) for: dock -> each (src, dst, kind) -> dock.
+
+    A capture is two transfers: the taken piece to a pocket, then the mover.
+    """
     p1, p2, park_z = C.PARK
     top = C.Z_TRAVEL  # carry height
-    grab = stand_z(src) + C.PIECE_H[kind] - C.MAG_Z_MIN  # lift value with the nose on the piece
-    drop = stand_z(dst) + C.PIECE_H[kind] - C.MAG_Z_MIN
     # (duration, theta1, theta2, z, holding at the end of the segment)
-    segments = [
-        (0.9, p1, p2, top, False),  # lift off the dock
-        (1.3, a1, a2, top, False),  # swing over the piece
-        (1.0, a1, a2, grab, False),  # down onto its crown
-        (0.3, a1, a2, grab, True),  # magnet on
-        (1.0, a1, a2, top, True),  # lift
-        (1.0, b1, b2, top, True),  # carry
-        (1.0, b1, b2, drop, True),  # set down
-        (0.3, b1, b2, drop, False),  # magnet off
-        (0.9, b1, b2, top, False),  # lift
+    segments = [(0.9, p1, p2, top, False)]  # lift off the dock
+    for src, dst, kind in transfers:
+        (a1, a2), _ = ik(*target_xy(src))
+        (b1, b2), _ = ik(*target_xy(dst))
+        grab = stand_z(src) + C.PIECE_H[kind] - C.MAG_Z_MIN  # lift value with the nose on it
+        drop = stand_z(dst) + C.PIECE_H[kind] - C.MAG_Z_MIN
+        segments += [
+            (1.3, a1, a2, top, False),  # swing over the piece
+            (1.0, a1, a2, grab, False),  # down onto its crown
+            (0.3, a1, a2, grab, True),  # magnet on
+            (1.0, a1, a2, top, True),  # lift
+            (1.0, b1, b2, top, True),  # carry
+            (1.0, b1, b2, drop, True),  # set down
+            (0.3, b1, b2, drop, False),  # magnet off
+            (0.9, b1, b2, top, False),  # lift
+        ]
+    segments += [
         (1.3, p1, p2, top, False),  # swing home
         (0.9, p1, p2, park_z, False),  # down onto the dock
     ]
