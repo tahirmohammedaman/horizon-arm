@@ -44,3 +44,10 @@ character appears on frame 19 (0.633 s). Everything after the intro moved by exa
 2588…3684 to 2708…3804. A frame rendered fresh from the new scene matched the
 reused old frame 3320 with a mean pixel difference of 0.0. So only the intro's 465
 frames needed rendering, not the whole 4167-frame film.
+
+**Postscript.** Once the sentence finally showed, it went. Preview 5 (tag
+`anatomy-preview-5`) drops the claim and its two plucks: the typed code says it
+on its own. The editor now numbers the lines 37 to 42, one after another, and the
+caret stays blinking at the end of the last line. The last line has no return key,
+so the sound matches. Only the titles and the soundtrack changed, so the re-cut
+needed no 3D rendering.

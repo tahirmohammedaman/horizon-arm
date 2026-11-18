@@ -62,7 +62,8 @@ CODE = ["PIECE_H", "LIFT_CLEARANCE", "Z_TRAVEL", "DROP", "L1", "JOINT_PULLEY_TEE
 BEAT = 0.5  # s
 TYPE_DELAY = 0.4  # s after the code title starts, the first key (sound_films types with it)
 TYPE_CPS = 46  # characters a second
-CODE_SHOT = 7.5  # s: the typing ends at 5.45 s, then a pause, the claim, and the cut
+CODE_SHOT = 7.5  # s: the typing ends at 5.45 s, then a pause with the caret, and the cut
+FIRST_LINE = 37  # the editor numbers the quoted lines from here, one after another
 BUILD_SHOT = 8 * 2 * BEAT  # s
 BUILD_TOP = 0.745  # m, the build plane's last height: just over the lamp
 
@@ -139,7 +140,7 @@ def start(name):
 
 SHOTS = [
     # Black. The source types itself; behind it the wireframe glows up. After the last
-    # line, a beat with the caret blinking, then the claim, then the cut.
+    # line, a pause with the caret blinking on a new line, then the cut.
     shot(
         "code",
         CODE_SHOT,
@@ -155,11 +156,12 @@ SHOTS = [
             text(
                 0.2,
                 CODE_SHOT,
-                "Every dimension is a line of Python.",
+                "",
                 "cad/config.py",
                 "code",
                 delay=TYPE_DELAY,
                 cps=TYPE_CPS,
+                first_line=FIRST_LINE,
             ),
         ],
     ),

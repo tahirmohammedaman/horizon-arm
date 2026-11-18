@@ -184,12 +184,13 @@ def reset(mix, film):
 def typing(mix, film):
     """One key per character of the code title, on the frame the character appears
     (titles_cad.style_code types `cps` keys a second from `delay`), a heavier key for a
-    space, a return at the end of each line. Returns when the last return lands."""
+    space, a return between lines (the caret stays at the end of the last one)."""
     t0, _, g = film.title("code")
     first = round(t0 * film.fps)  # the title's first frame
     delay, cps = g.get("delay", 0.4), g.get("cps", 46)
     typed, last, at = 0, -1, t0
-    for row in film.s.get("code", []):
+    rows = film.s.get("code", [])
+    for i, row in enumerate(rows):
         code = row[1].partition("  #")[0]
         for ch in code:
             typed += 1  # this character shows once (t - delay) * cps reaches `typed`
@@ -202,10 +203,9 @@ def typing(mix, film):
                 pan = rng.uniform(-0.3, 0.3)
                 gain = -30 + rng.uniform(-1.5, 1.5)
                 mix.add(at, click(rng.uniform(1900, 2700), 0.03, 0.4), gain, pan=pan)
-        at += 3 / cps  # the return, in the gap before the next line
-        mix.add(at, click(1250, 0.07, 1.1), -27, pan=0.2, verb=0.15)
+        if i < len(rows) - 1:  # the return, in the gap before the next line
+            mix.add(at + 3 / cps, click(1250, 0.07, 1.1), -27, pan=0.2, verb=0.15)
         typed += 6
-    return at
 
 
 def anatomy(mix, film):
@@ -216,11 +216,8 @@ def anatomy(mix, film):
     beat = 0.5
     # the source: a low drone and the keys
     chord(mix, 0.0, S["build"] + 0.8, [38, 45], -15, attack=3.0, release=1.2, bright=2.0)
-    end = typing(mix, film)
-    # the pause: the caret waits, the claim lands, a breath in before the cut
-    claim = end + 0.35
-    mix.add(claim, pluck(69, 2.5, 0.9), -24, pan=-0.1, verb=0.7)
-    mix.add(claim + 0.25, pluck(74, 3.0, 0.9), -25, pan=0.1, verb=0.8)
+    typing(mix, film)
+    # the pause: the caret waits, a breath in before the cut
     mix.add(
         S["build"] - 1.2,
         swept(1.2, 200, 3500, shape=lambda n: np.linspace(0, 1, n) ** 2),
