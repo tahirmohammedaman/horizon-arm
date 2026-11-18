@@ -189,10 +189,11 @@ MOVING = cameras.MOVING
 
 
 def light_levels(cues, n, fps):
-    """Per channel, its level on every frame from the LIGHTS cues."""
+    """Per channel, its level on every frame from the LIGHTS cues: (time, ramp, values),
+    eased in and out, or (time, ramp, values, "linear") at a constant speed."""
     levels, current = {}, {}
     t = np.arange(n) / fps
-    for time, ramp, values in cues:
+    for time, ramp, values, *how in cues:
         for ch, v in values.items():
             arr = levels.setdefault(ch, np.zeros(n))
             start = current.get(ch, 0.0)
@@ -200,7 +201,7 @@ def light_levels(cues, n, fps):
                 arr[t >= time] = v
             else:
                 u = np.clip((t - time) / ramp, 0, 1)
-                s = u * u * (3 - 2 * u)
+                s = u if how == ["linear"] else u * u * (3 - 2 * u)
                 mask = t >= time
                 arr[mask] = start + (v - start) * s[mask]
             current[ch] = v

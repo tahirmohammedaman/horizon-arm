@@ -128,7 +128,7 @@ uv run video/make.py --film derived --palette cobalt stills   # try another pale
 | launch | `storyboard.py` | 69.5 s, 16:9 | The product launch: dark studio, orange horizon, the Opera Game mate |
 | derived | `films/derived.py` | 68.5 s, 16:9 | *Derived, not chosen*: the engineering, one decision and one computed number per shot, drawn like a blueprint |
 | reset | `films/reset.py` | 34.8 s, 9:16 | *Reset*: after the mate, the arm puts all the pieces back (18 moves), seen from its own camera in daylight |
-| anatomy | `films/anatomy.py` | 134.9 s, 16:9 | *Anatomy* (preview, in progress): the launch film's look, told as a CAD model. The source types itself, the machine prints itself out of its own B-rep wireframe, a long exploded view with balloons and the bill of materials, six detail drawings plotted from hidden-line projections, and the Opera Game from move 13 with all five captures shown |
+| anatomy | `films/anatomy.py` | 138.9 s, 16:9 | *Anatomy* (preview, in progress): the launch film's look, told as a CAD model. The source types itself, the machine prints itself out of its own B-rep wireframe, a long exploded view with balloons and the bill of materials, six detail drawings plotted from hidden-line projections, and the Opera Game from move 13 with all five captures shown |
 
 The pitches behind the two new films are in [`pitches.md`](pitches.md).
 

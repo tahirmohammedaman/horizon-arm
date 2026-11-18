@@ -10,6 +10,8 @@ the launch film).
            steppers (sped up with the film, so they sing higher in the time-lapse)
 """
 
+import math
+
 import numpy as np
 
 from sound import (
@@ -179,6 +181,33 @@ def reset(mix, film):
     arm(mix, film, clock=False)
 
 
+def typing(mix, film):
+    """One key per character of the code title, on the frame the character appears
+    (titles_cad.style_code types `cps` keys a second from `delay`), a heavier key for a
+    space, a return at the end of each line. Returns when the last return lands."""
+    t0, _, g = film.title("code")
+    first = round(t0 * film.fps)  # the title's first frame
+    delay, cps = g.get("delay", 0.4), g.get("cps", 46)
+    typed, last, at = 0, -1, t0
+    for row in film.s.get("code", []):
+        code = row[1].partition("  #")[0]
+        for ch in code:
+            typed += 1  # this character shows once (t - delay) * cps reaches `typed`
+            frame = first + math.ceil((delay + typed / cps) * film.fps - 1e-6)
+            at = frame / film.fps + (0.011 if frame == last else 0.0)  # two keys in a frame
+            last = frame
+            if ch == " ":
+                mix.add(at, click(rng.uniform(1300, 1500), 0.045, 0.9), -30, pan=0.05)
+            else:
+                pan = rng.uniform(-0.3, 0.3)
+                gain = -30 + rng.uniform(-1.5, 1.5)
+                mix.add(at, click(rng.uniform(1900, 2700), 0.03, 0.4), gain, pan=pan)
+        at += 3 / cps  # the return, in the gap before the next line
+        mix.add(at, click(1250, 0.07, 1.1), -27, pan=0.2, verb=0.15)
+        typed += 6
+    return at
+
+
 def anatomy(mix, film):
     """The CAD film: the launch film's D minor at 120 bpm, built from the machine's own
     sounds: typing under the source, a printer's pulse under the build plane, a plotter
@@ -187,15 +216,20 @@ def anatomy(mix, film):
     beat = 0.5
     # the source: a low drone and the keys
     chord(mix, 0.0, S["build"] + 0.8, [38, 45], -15, attack=3.0, release=1.2, bright=2.0)
-    t0, _, g = film.title("code")
-    for row in film.s.get("code", []):
-        n = len(row[1].partition("  #")[0])
-        for _ in range(n):
-            mix.add(t0, click(rng.uniform(2600, 3600), 0.025), -31, pan=rng.uniform(-0.3, 0.3))
-            t0 += 1 / 46
-        t0 += 6 / 46
-    # the build: sixteenth-note printer steps that climb with the plane, a riser to the reveal
-    a, b = S["build"] + 0.4, S["reveal"]
+    end = typing(mix, film)
+    # the pause: the caret waits, the claim lands, a breath in before the cut
+    claim = end + 0.35
+    mix.add(claim, pluck(69, 2.5, 0.9), -24, pan=-0.1, verb=0.7)
+    mix.add(claim + 0.25, pluck(74, 3.0, 0.9), -25, pan=0.1, verb=0.8)
+    mix.add(
+        S["build"] - 1.2,
+        swept(1.2, 200, 3500, shape=lambda n: np.linspace(0, 1, n) ** 2),
+        -27,
+    )
+    mix.add(S["build"], boom(1.5, 80, 35, 10, 3), -17, verb=0.2)
+    # the build: sixteenth-note printer steps from the first beat to the reveal, climbing
+    # with the plane (which rises at a constant speed over the same span), a riser to it
+    a, b = S["build"] + beat, S["reveal"]
     chord(mix, a, b, [50, 53, 57, 62], -20, attack=2.5, release=0.6)
     k, at = 0, a
     while at < b - 0.1:

@@ -216,7 +216,9 @@ def parts(ctx):
 
 def style_code(out, g, t, dur, f, ctx):
     """An editor typing the quoted lines of cad/config.py; derived values appear beside
-    them, then the claim underneath."""
+    them. After the last line the caret waits on a new one, then the claim rises
+    underneath. The typing starts `delay` s in at `cps` keys a second (sound_films.py
+    clicks one key per character on the same clock)."""
     s, (_w, _h) = ctx.s, ctx.size
     e = exit_(t, dur, 0.6)
     rows = ctx.scene.get("code", [])
@@ -231,7 +233,8 @@ def style_code(out, g, t, dur, f, ctx):
         dot(out, x0 + (28 + 22 * i) * s, y0 + 30 * s, 6 * s, c, a * 0.8)
     text(out, x0 + 110 * s, y0 + 37 * s, g["sub"], "mono", 18 * s, 500, SOFT, a, tracking=1 * s)
     rect(out, x0, y0 + 58 * s, x1, y0 + 59 * s, (255, 255, 255), a * 0.08)
-    typed = (t - 0.4) * 46  # characters per second
+    delay, cps = g.get("delay", 0.4), g.get("cps", 46)
+    typed = (t - delay) * cps
     for i, (number, src, value) in enumerate(rows):
         y = y0 + 110 * s + i * line_h
         code, _, _comment = src.partition("  #")
@@ -250,12 +253,29 @@ def style_code(out, g, t, dur, f, ctx):
                 xx += text(out, xx, y, tok, "mono", 25 * s, 500, color, a)
         if len(shown) == len(code):
             if value and not re.fullmatch(r"[\d.]+", code.partition(" = ")[2].strip()):
-                typed_at = 0.4 + sum(len(r[1].partition("  #")[0]) + 6 for r in rows[: i + 1]) / 46
+                typed_at = (
+                    delay + sum(len(r[1].partition("  #")[0]) + 6 for r in rows[: i + 1]) / cps
+                )
                 p = ramp(t, typed_at, 0.5)  # a derived value, evaluated
                 text(out, x1 - 40 * s, y, f"= {value}", "mono", 25 * s, 700, HOT, a * p, anchor="r")
         elif (t * 2.2) % 1 < 0.6:  # the caret
             rect(out, xx + 2 * s, y - 22 * s, xx + 14 * s, y + 4 * s, ORANGE, a)
-    done = 0.4 + sum(len(r[1].partition("  #")[0]) + 6 for r in rows) / 46
+    done = delay + sum(len(r[1].partition("  #")[0]) + 6 for r in rows) / cps
+    if t >= done - 6 / cps and (t * 2.2) % 1 < 0.6:  # the caret waits on a new line
+        y = y0 + 110 * s + len(rows) * line_h
+        text(
+            out,
+            x0 + 66 * s,
+            y,
+            f"{rows[-1][0] + 1}",
+            "mono",
+            20 * s,
+            400,
+            GHOST,
+            a * 0.7,
+            anchor="r",
+        )
+        rect(out, x0 + 94 * s, y - 22 * s, x0 + 106 * s, y + 4 * s, ORANGE, a)
     words_rise(
         out, x0, y1 + 92 * s, g["text"], "sans", 50 * s, 600, WHITE, t, done + 0.2, 0.06, s, leave=e
     )
@@ -331,7 +351,7 @@ def style_viewport(out, g, t, dur, f, ctx):
     # regeneration progress, under the file name
     if g.get("progress"):
         p0, p1 = g["progress"]
-        p = smooth((t - p0) / (p1 - p0))
+        p = min(1.0, max(0.0, (t - p0) / (p1 - p0)))  # the build plane's constant speed
         total = ctx.scene.get("edge_count", 0)
         bx, by = x, h - m - 60 * s
         bw = 420 * s

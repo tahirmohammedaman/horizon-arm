@@ -58,6 +58,14 @@ PALETTE = "night"
 # The lines of cad/config.py the film quotes: the height chain and the arm.
 CODE = ["PIECE_H", "LIFT_CLEARANCE", "Z_TRAVEL", "DROP", "L1", "JOINT_PULLEY_TEETH"]
 
+# The intro's timing. The score is 120 bpm; the build shot is four bars.
+BEAT = 0.5  # s
+TYPE_DELAY = 0.4  # s after the code title starts, the first key (sound_films types with it)
+TYPE_CPS = 46  # characters a second
+CODE_SHOT = 7.5  # s: the typing ends at 5.45 s, then a pause, the claim, and the cut
+BUILD_SHOT = 8 * 2 * BEAT  # s
+BUILD_TOP = 0.745  # m, the build plane's last height: just over the lamp
+
 # Manufacturing drawings: a printed body each, its hidden-line views straight from the B-rep.
 # The core parts, shoulder to nose, then the piece the nose picks up.
 DRAWINGS = [
@@ -130,10 +138,11 @@ def start(name):
 
 
 SHOTS = [
-    # Black. The source types itself; behind it the wireframe glows up.
+    # Black. The source types itself; behind it the wireframe glows up. After the last
+    # line, a beat with the caret blinking, then the claim, then the cut.
     shot(
         "code",
-        5.5,
+        CODE_SHOT,
         cam(
             pos=((760, 900, 520), (700, 820, 500)),
             target=((170, -110, 300), (160, -110, 300)),
@@ -143,13 +152,22 @@ SHOTS = [
         ),
         hold(HOME),
         titles=[
-            text(0.2, 5.5, "Every dimension is a line of Python.", "cad/config.py", "code"),
+            text(
+                0.2,
+                CODE_SHOT,
+                "Every dimension is a line of Python.",
+                "cad/config.py",
+                "code",
+                delay=TYPE_DELAY,
+                cps=TYPE_CPS,
+            ),
         ],
     ),
-    # The build plane rises through the wireframe: the machine prints itself.
+    # The build plane rises through the wireframe: the machine prints itself, one layer
+    # per sixteenth note of the score, from the first beat to one beat before the reveal.
     shot(
         "build",
-        6.0,
+        BUILD_SHOT,
         orbit((-20, 40, 260), 1150, 330, az=(32, 58), lens=42, fstop=8),
         hold(HOME),
         titles=[
@@ -160,9 +178,9 @@ SHOTS = [
                 "build123d 0.13.0",
                 "viewport",
                 mode="REGENERATING",
-                progress=(0.4, 5.3),
+                progress=(BEAT, BUILD_SHOT - BEAT),
             ),
-            text(0.8, 5.8, "Designed in code.", "PROJECT HORIZON", "intro"),
+            text(1.0, BUILD_SHOT - 0.2, "Designed in code.", "PROJECT HORIZON", "intro"),
         ],
     ),
     # Reveal, as the launch film: silhouette against the horizon, then the key light.
@@ -552,9 +570,10 @@ LIGHTS = [
     (0.0, 0.0, {"key": 0, "rim": 0, "glow": 0, "power": 0, "ring": 0, "wire": 0, "build": -0.03}),
     (0.0, 0.0, {"xray": 0, "belts": 0}),
     (0.6, 2.4, {"wire": 1, "glow": 0.35, "rim": 0.25}),
-    (start("build") + 0.4, 4.9, {"build": 0.86}),
-    (start("build") + 1.0, 3.0, {"glow": 1, "rim": 0.7}),
-    (start("build") + 3.4, 1.2, {"power": 1}),
+    # the plane climbs at a constant speed to just over the lamp (the top, 732 mm)
+    (start("build") + BEAT, BUILD_SHOT - 2 * BEAT, {"build": BUILD_TOP}, "linear"),
+    (start("build") + 1.0, 4.0, {"glow": 1, "rim": 0.7}),
+    (start("build") + 3.5, 1.0, {"power": 1}),  # as the plane reaches the pod
     (start("reveal"), 0.0, {"build": 9, "key": 0, "rim": 1}),
     (start("reveal") + 0.3, 1.4, {"wire": 0}),
     (start("reveal") + 1.3, 2.2, {"key": 1}),
