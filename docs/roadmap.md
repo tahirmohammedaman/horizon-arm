@@ -89,6 +89,28 @@ Phase 2:
    in `storyboard.py`.
 3. Optional: a 9:16 social cut, a few Cycles hero stills.
 
+## Second films (`video/films/`)
+
+Started 2026-11-18 (branch `film-two`). Two new films from the same pipeline, which
+now takes `--film NAME` (the launch film keeps its paths and output; see
+`video/README.md`, "More films"). Pitches: `video/pitches.md`.
+
+- **derived** ("Derived, not chosen", 68.5 s, 16:9): the technical film. One
+  decision from `design.md` per shot, every number computed at export from
+  `config.py`, the kinematics and `budget.py`'s report. Blueprint palette.
+- **reset** (34.8 s, 9:16): after the Opera Game's mate the arm puts all the pieces
+  back (18 moves, planned by `reset_moves()`), seen from its own camera. Sage palette.
+
+Both have stills and a low-res preview. Next:
+
+1. Watch the previews; tune timings, the type sizes on a phone (reset), and the
+   x-ray orbit (derived, "coaxial").
+2. Pick palettes for good (`--palette` tries the others: cobalt, signal; lilac, sky).
+3. Final renders: `uv run video/make.py --film derived final` and `--film reset final`.
+4. The reset shows every moved piece turned (up to 161°): see
+   `docs/showcase/the-reset-and-the-knights.md`. A test case for the piece-rotation
+   decision above.
+
 ## Later: software
 
 - Motion: joint-space moves, lift → travel → lower, smooth acceleration, a path

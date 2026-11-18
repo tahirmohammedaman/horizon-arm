@@ -69,7 +69,7 @@ def main():
     ff = scene.render.ffmpeg
     if a.music:
         music = strips.new_sound("music", a.music, top + 1, 1)
-        music.frame_final_end = min(music.frame_final_end, n + 1)
+        music.right_handle = min(music.right_handle, n + 1)  # frame_final_end before 5.x
         for frame, volume in ((1, 1.0), (n - 2 * a.fps, 1.0), (n, 0.0)):
             music.volume = volume
             music.keyframe_insert("volume", frame=frame)

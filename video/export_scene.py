@@ -1,6 +1,7 @@
-"""Export everything the film needs from the CAD into video/build/scene/.
+"""Export everything the film needs from the CAD into its build folder's scene/
+(video/build/scene/ for the launch film; see film.py).
 
-    uv run video/export_scene.py
+    uv run video/export_scene.py          # HORIZON_FILM=<name> for another film
 
 Writes
   meshes.npz   every printed and bought part, tessellated with true surface normals,
@@ -13,10 +14,13 @@ The arm's motion comes from the real kinematics: poses from kinematics.ik(), gro
 placements from assembly.arm_locations(), the move sequence from animate.plan_transfers().
 """
 
+import contextlib
 import hashlib
+import io
 import itertools
 import json
 import math
+import os
 import re
 import sys
 import time
@@ -38,9 +42,11 @@ from OCP.TopoDS import TopoDS
 
 import animate
 import board
+import budget
 import config as C
 import effector
 import export
+import film
 import lamp
 import link1
 import link2
@@ -48,11 +54,20 @@ import pieces
 import shoulder
 import spine
 import storage
-import storyboard as SB
 from assembly import arm_locations
-from kinematics import all_targets, ik, problems, target_xy
+from kinematics import (
+    all_targets,
+    ik,
+    keepout,
+    problems,
+    reach_limits,
+    spine_gap,
+    target_xy,
+)
 
-OUT = HERE / "build" / "scene"
+FILM = film.current()
+SB = FILM.storyboard()
+OUT = FILM.scene
 MM = 0.001  # mesh vertices are written in metres
 TOLERANCE = 0.03  # mm, tessellation chord error
 ANGULAR = 0.2  # rad; true normals keep curved faces smooth at this coarseness
@@ -167,7 +182,8 @@ def group_objects(meshes, group, compound):
 
 def explode_offsets(objects):
     """Exploded-view offset (mm, group frame) and start delay (0..1) per object."""
-    for group, spec in SB.EXPLODE.items():
+    explode = getattr(SB, "EXPLODE", {})
+    for group, spec in explode.items():
         objs = [o for o in objects if o["group"] == group]
         if not objs:
             continue
@@ -193,7 +209,7 @@ def explode_offsets(objects):
             o["explode"] = offsets[o["part"]]
             # the highest flyers leave first; the groups follow each other down the arm
             rank = heights.index(round(o["explode"][2], 3)) / max(1, len(heights) - 1)
-            o["delay"] = 0.25 * list(SB.EXPLODE).index(group) / len(SB.EXPLODE) + 0.15 * rank
+            o["delay"] = 0.25 * list(explode).index(group) / len(explode) + 0.15 * rank
     return objects
 
 
@@ -241,6 +257,60 @@ def rail_names():
     return [f"rail{s}{i}" for s in "LR" for i in range(1, C.RAIL_SLOTS + 1)]
 
 
+HOME_RANKS = {"white": ("1", "2"), "black": ("8", "7")}
+BACK_RANK = {"a": "R", "b": "N", "c": "B", "d": "Q", "e": "K", "f": "B", "g": "N", "h": "R"}
+SPARE = "capR8"  # the promotion queen's pocket (pieces.with_spare_queen); it stays there
+
+
+def home_squares(color, kind):
+    back, front = HOME_RANKS[color]
+    if kind == "P":
+        return [f + front for f in "abcdefgh"]
+    return [f + back for f in "abcdefgh" if BACK_RANK[f] == kind]
+
+
+def reset_moves(occupied, start_at):
+    """(src, dst) moves that put every piece back on its starting square, from wherever
+    it is (board, fans, rails), in an order that never sets a piece down on another.
+
+    Each home square goes to the nearest piece of its kind that is not home yet; the
+    spare queen stays in its pocket. Of the moves that can be made, the one whose piece
+    is nearest the nose goes next (the nose starts at `start_at`, the dock).
+    """
+    todo = {}
+    for color in HOME_RANKS:
+        for kind in FULL_SET:
+            homes = home_squares(color, kind)
+            mine = [s for s, ck in occupied.items() if ck == (color, kind) and s != SPARE]
+            free = [h for h in homes if h not in mine]
+            movers = [s for s in mine if s not in homes]
+            for h in free:
+                if not movers:
+                    break
+                src = min(movers, key=lambda s: math.dist(target_xy(s), target_xy(h)))
+                movers.remove(src)
+                todo[src] = h
+    where, moves = set(occupied), []
+    nose = start_at
+    while todo:
+        ready = [s for s, d in todo.items() if d not in where]
+        if not ready:  # a ring of pieces on each other's squares: park one in a free pocket
+            src = next(iter(todo))
+            pocket = next(n for n in fan_names() if n not in where)
+            moves.append((src, pocket))
+            where.remove(src)
+            where.add(pocket)
+            todo[pocket] = todo.pop(src)
+            continue
+        src = min(ready, key=lambda s: math.dist(nose, target_xy(s)))
+        dst = todo.pop(src)
+        moves.append((src, dst))
+        where.remove(src)
+        where.add(dst)
+        nose = target_xy(dst)
+    return moves
+
+
 def game_plan(squares):
     """Play SB.GAME from the start position.
 
@@ -253,6 +323,8 @@ def game_plan(squares):
       events     {"t", "who", "kind" ("drop" | "human"), "move", "square", "taken" (the
                  storage slot of a captured piece)} for the titles
     A capture takes the victim off first: the arm's go to its fans, the human's to the rails.
+    Arm moves in a row are one trip off the dock. The arm move "reset" puts every
+    piece back on its starting square (reset_moves).
     """
     occupied = dict(squares)
     fans = [n for n in fan_names() if n not in occupied]
@@ -260,47 +332,64 @@ def game_plan(squares):
     ids = {sq: sq for sq in occupied}  # piece id = the square it starts the film on
     p1, p2, park_z = C.PARK
     keyframes, arm_steps, snaps, events, t0 = [], [], [], [], 0.0
+    trip = []  # the arm's steps not yet flown: (src, dst, kind, piece id, move, slot)
 
     def go(src, dst):
         occupied[dst], ids[dst] = occupied.pop(src), ids.pop(src)
 
+    def fly():
+        nonlocal t0
+        if not trip:
+            return
+        plan = animate.plan_transfers([step[:3] for step in trip])
+        drops = [f[0] for f, g in itertools.pairwise(plan) if f[4] and not g[4]]
+        for (_, d, _, _, move, slot), t in zip(trip, drops, strict=True):
+            events.append(
+                {
+                    "t": t0 + t,
+                    "who": "arm",
+                    "kind": "drop",
+                    "move": move,
+                    "square": d,
+                    "taken": slot,
+                }
+            )
+        keyframes.extend((t0 + f[0], *f[1:]) for f in plan)
+        arm_steps.extend(step[:4] for step in trip)
+        t0 += plan[-1][0]
+        trip.clear()
+
     for who, move in SB.GAME:
-        src, dst = animate.split_move(move)
-        steps, slot = [], None
-        if dst in occupied:  # capture: the taken piece goes first
-            slot = (fans if who == "arm" else rails).pop(0)
-            steps.append((dst, slot, occupied[dst][1], ids[dst]))
-            go(dst, slot)
-        steps.append((src, dst, occupied[src][1], ids[src]))
-        go(src, dst)
-        if who == "arm":
-            plan = animate.plan_transfers([(a, b, k) for a, b, k, _ in steps])
-            drops = [f[0] for f, g in itertools.pairwise(plan) if f[4] and not g[4]]
-            for (_, d, _, _), t in zip(steps, drops, strict=True):
-                events.append(
-                    {
-                        "t": t0 + t,
-                        "who": who,
-                        "kind": "drop",
-                        "move": move,
-                        "square": d,
-                        "taken": slot,
-                    }
-                )
-            keyframes += [(t0 + f[0], *f[1:]) for f in plan]
-            arm_steps += steps
-            t0 += plan[-1][0]
+        if move == "reset":
+            pairs = reset_moves(occupied, C.DOCK_XY)
         else:
+            pairs = [animate.split_move(move)]
+        for src, dst in pairs:
+            label = move if move != "reset" else src + dst
+            steps, slot = [], None
+            if dst in occupied:  # capture: the taken piece goes first
+                slot = (fans if who == "arm" else rails).pop(0)
+                steps.append((dst, slot, occupied[dst][1], ids[dst], label, slot))
+                go(dst, slot)
+            steps.append((src, dst, occupied[src][1], ids[src], label, slot))
+            go(src, dst)
+            if who == "arm":
+                trip.extend(steps)
+                continue
+            fly()
             t = t0 + SB.HUMAN_THINKS / 2
             if not keyframes:
                 keyframes.append((0.0, p1, p2, park_z, False))
             keyframes += [(t, p1, p2, park_z, False), (t + 1e-3, p1, p2, park_z, False)]
-            snaps.append((t, [(pid, d, occupied[d][0]) for _, d, _, pid in steps]))
+            snaps.append((t, [(pid, d, occupied[d][0]) for _, d, _, pid, _, _ in steps]))
             events.append(
                 {"t": t, "who": who, "kind": "human", "move": move, "square": dst, "taken": slot}
             )
             t0 += SB.HUMAN_THINKS
             keyframes.append((t0, p1, p2, park_z, False))
+    fly()
+    if not keyframes:  # no game in this film: the arm stays on its dock
+        keyframes = [(0.0, p1, p2, park_z, False), (1.0, p1, p2, park_z, False)]
     return keyframes, arm_steps, snaps, events
 
 
@@ -419,8 +508,21 @@ def timeline(keyframes, ptracks):
             for check in (a, b):
                 if problems(check[0], check[1], low=False):
                     raise SystemExit(f"shot {shot['name']}: {problems(check[0], check[1])}")
+        elif arm["kind"] == "tour":  # pose to pose, an equal share of the shot each
+            poses = [pose_joints(p) for p in arm["poses"]]
+            legs = len(poses) - 1
+            leg = min(legs - 1, int(u / shot["duration"] * legs))
+            a, b = poses[leg], poses[leg + 1]
+            w = ease(u / shot["duration"] * legs - leg)
+            t1, t2, z = (a[i] + (b[i] - a[i]) * w for i in range(3))
         else:
-            game_time = arm["start"] + game_clock(arm["speed"], u)
+            length = keyframes[-1][0]
+            begin = arm["start"] + (length if arm["start"] < 0 else 0)
+            scale = 1.0
+            if "end" in arm:  # scale the ramp so the shot ends where asked
+                end = arm["end"] + (length if arm["end"] < 0 else 0)
+                scale = (end - begin) / game_clock(arm["speed"], shot["duration"])
+            game_time = begin + scale * game_clock(arm["speed"], u)
             (t1, t2, z, holding), _, _ = sample(keyframes, game_time)
         locs, turns = arm_locations(t1, t2, z), group_angles(t1, t2)
         for g in MOVING:
@@ -448,7 +550,10 @@ def anchors():
         "dock": (*C.DOCK_XY, C.PLINTH_H + C.DOCK_H),
         "lamp": (0.0, C.CAMERA_Y, C.CAMERA_Z),
         "spine_top": (0.0, C.SPINE_Y, C.SPINE_H),
-        "mate": (*target_xy(SB.MATE_SQUARE), C.BOARD_T + C.PIECE_H["K"] * 0.6),
+        "mate": (
+            *target_xy(getattr(SB, "MATE_SQUARE", "e8")),
+            C.BOARD_T + C.PIECE_H["K"] * 0.6,
+        ),
     }
 
 
@@ -486,6 +591,96 @@ def facts(n_printed):
     }
 
 
+def film_colors():
+    """The film's palette: PALETTES[PALETTE] in its storyboard, or the one named by
+    HORIZON_PALETTE (make.py --palette, for trying them side by side). {} = v1's look."""
+    palettes = getattr(SB, "PALETTES", {})
+    name = os.environ.get("HORIZON_PALETTE") or getattr(SB, "PALETTE", None)
+    if name and name not in palettes:
+        raise SystemExit(f"no palette '{name}': {', '.join(palettes)}")
+    return {"name": name, **palettes[name]} if name else {}
+
+
+def budget_report():
+    """budget.py's report as rows [section, label, value, flag], read from its own
+    output, so the film quotes exactly what the script prints."""
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf), contextlib.suppress(SystemExit):
+        budget.main()
+    rows, section = [], ""
+    for line in buf.getvalue().splitlines():
+        if not line.strip():
+            continue
+        if not line.startswith("  "):
+            section = line.strip()
+            continue
+        label, *rest = re.split(r"\s{2,}", line.strip())
+        value = " ".join(rest)
+        flag = value.split()[-1] if value.split()[-1] in ("ok", "CHECK", "FAIL") else ""
+        rows.append([section, label, value[: len(value) - len(flag)].strip(), flag])
+    return rows
+
+
+def first_number(rows, label):
+    """The first number on the budget row whose label starts with `label`."""
+    row = next(r for r in rows if r[1].startswith(label))
+    return float(re.search(r"-?\d+(\.\d+)?", row[2]).group())
+
+
+def engineering_facts(rows, largest_body):
+    """The numbers the technical film quotes, from config.py, the kinematics and the
+    budget report (the same ones reach_check.py and budget.py print)."""
+    targets = all_targets()
+    far = max(math.hypot(*xy) for xy in targets.values())
+    near, full = reach_limits()
+    (_, d1_fold), _ = ik(*target_xy("d1"))
+    kinds = {"squares": 0, "pockets": 0, "slots": 0}
+    for name in targets:
+        kinds[
+            "pockets"
+            if name.startswith("cap")
+            else "slots"
+            if name.startswith("rail")
+            else "squares"
+        ] += 1
+    return {
+        "king": f"{max(C.PIECE_H.values()):.0f}",
+        "drop": f"{C.DROP:.0f}",
+        "arm_clearance": f"{C.ARM_CLEARANCE:.0f}",
+        "lift_clearance": f"{C.LIFT_CLEARANCE:.0f}",
+        "pod_low": f"{C.MAG_Z_MIN + C.POD_UP:.0f}",
+        "pod_high": f"{C.MAG_Z_MIN + C.POD_UP + C.Z_TRAVEL:.0f}",
+        "ratio": f"{C.JOINT_PULLEY_TEETH / C.MOTOR_PULLEY_TEETH:.0f}",
+        "motor_teeth": f"{C.MOTOR_PULLEY_TEETH}",
+        "joint_teeth": f"{C.JOINT_PULLEY_TEETH}",
+        "drive_belt": f"{2 * C.DRIVE_BELT_TEETH:.0f}",
+        "drive_c": f"{C.DRIVE_C:.1f}",
+        "elbow_belt": f"{2 * C.ELBOW_BELT_TEETH:.0f}",
+        "elbow_teeth": f"{C.ELBOW_PULLEY_TEETH}",
+        "l1": f"{C.L1:.0f}",
+        "inertia_parallel": f"{first_number(rows, 'joint 1 (link 2 held parallel)'):.0f}",
+        "inertia_rigid": f"{first_number(rows, 'for comparison: arm swung rigid'):.0f}",
+        "reach_near": f"{near:.1f}",
+        "reach_full": f"{full:.0f}",
+        "farthest": f"{far:.1f}",
+        "far_margin": f"{full - far:.1f}",
+        **{k: f"{v}" for k, v in kinds.items()},
+        "fold": f"{abs(d1_fold):.1f}",
+        "fold_limit": f"{C.THETA2_MAX:.0f}",
+        "bed": f"{C.PRINT_BED:.0f}",
+        "largest": f"{largest_body:.0f}",
+        "park_gap": f"{spine_gap(*C.PARK[:2]):.0f}",
+        "keepout": f"{C.KEEPOUT_CLEARANCE:.0f}",
+        "fov": "{:.0f} x {:.0f}".format(*C.CAMERA_FOV),
+        "fov_need": re.sub(
+            r"\s*/.*", "", next(r for r in rows if r[1].startswith("field of view"))[2]
+        ).replace(" deg", ""),
+        "px_mm": f"{first_number(rows, 'resolution on the board'):.1f}",
+        "tip_mass": f"{first_number(rows, 'tip:'):.0f}",
+        "arm_mass": f"{first_number(rows, 'whole arm'):.0f}",
+    }
+
+
 # --- Main --------------------------------------------------------------------------------
 
 
@@ -508,6 +703,14 @@ def main():
         objects += group_objects(meshes, group, compound)
         print(f"  {group:9s} {sum(o['group'] == group for o in objects):3d} objects")
     explode_offsets(objects)
+    colors = film_colors()
+    for o in objects:  # a colourway: the machine's accent parts in the film's accent
+        if colors.get("machine") and o["role"] == "ACCENT":
+            o["color"] = colors["accent"]
+    xray = getattr(SB, "XRAY", None)  # housings the "xray" light channel fades to glass
+    for o in objects:
+        if xray and re.fullmatch(xray, o["name"]):
+            o["xray"] = True
 
     # Pieces: one mesh per kind (body and cap), instanced on every square.
     for kind in C.PIECE_H:
@@ -532,8 +735,29 @@ def main():
             None,
         )
 
-    n_printed = sum(len(m.printed()) for m in export.PARTS.values())
-    numbers = facts(n_printed)
+    bodies = [b for m in export.PARTS.values() for b in m.printed()]
+    numbers = facts(len(bodies))
+    report = []
+    if getattr(SB, "BUDGET", False):  # the technical film quotes the budget
+        report = budget_report()
+        largest = max(export.bed_footprint(b)[0] for b in bodies)
+        numbers.update(engineering_facts(report, largest))
+
+    def resolved(t):
+        """A graphic with its text filled in and its points resolved."""
+        out = {
+            **t,
+            "text": t["text"].format(**numbers),
+            "sub": t["sub"].format(**numbers),
+            "pin": resolve(t["pin"], start) if t.get("pin") else None,
+        }
+        for key in t.get("points", ()):
+            out[key] = resolve(t[key], start)
+        for key in ("label", "note"):
+            if isinstance(t.get(key), str):
+                out[key] = t[key].format(**numbers)
+        return out
+
     shots = []
     for s in SB.SHOTS:
         cam = dict(s["camera"])
@@ -542,26 +766,22 @@ def main():
                 cam[key] = [resolve(p, start) for p in cam[key]]
         if "orbit" in cam:
             cam["orbit"] = {**cam["orbit"], "center": resolve(cam["orbit"]["center"], start)}
-        titles = [
-            {
-                **t,
-                "text": t["text"].format(**numbers),
-                "sub": t["sub"].format(**numbers),
-                "pin": resolve(t["pin"], start) if t.get("pin") else None,
-            }
-            for t in s["titles"]
-        ]
-        shots.append({**s, "camera": cam, "titles": titles})
+        shots.append({**s, "camera": cam, "titles": [resolved(t) for t in s["titles"]]})
 
     digest = hashlib.sha1()
     for key in sorted(meshes.arrays):
         digest.update(key.encode() + meshes.arrays[key].tobytes())
     scene = {
         "mesh_hash": digest.hexdigest(),  # lets make.py notice a geometry change
+        "film": FILM.name,
+        "look": getattr(SB, "LOOK", "night"),  # the studio and light rig (blender/look.py)
+        "resolution": list(getattr(SB, "RESOLUTION", (1920, 1080))),  # final; preview is half
         "fps": SB.FPS,
         "frames": n,
         "title": SB.TITLE,
         "facts": numbers,
+        "budget": report,
+        "colors": film_colors(),
         "palette": {name: value for value, name in PALETTE.items()},
         "objects": objects,
         "pieces": piece_list,
@@ -573,6 +793,11 @@ def main():
         "lights": SB.LIGHTS,
         "anchors": anchors(),
         "camera_fov": list(C.CAMERA_FOV),
+        "outlines": {  # plan-view link ends (radius at each end) and the spine's keep-out box,
+            "link1": [C.LINK1_R_SHOULDER, C.LINK1_R_ELBOW],  # as kinematics.problems() tests them
+            "link2": [C.LINK2_R_ELBOW, C.LINK2_R_TIP],
+            "keepout": list(keepout()),
+        },
         "tracks": frames,
         "piece_tracks": piece_frames,
     }

@@ -12,6 +12,9 @@ Silverblue 43 laptop until then; the repo was copied over with its history.
   pinned in `.python-version`). The venv was rebuilt here with `uv sync`; a venv
   copied from Linux doesn't work on Windows, so never copy `.venv` between machines.
 - The venv's interpreter is `.venv\Scripts\python.exe` (not `.venv/bin/python`).
+- A shell started before uv was installed (or one that didn't get winget's PATH
+  update) won't find `uv`. Open a new terminal, or call it by path:
+  `%LOCALAPPDATA%\Microsoft\WinGet\Packages\astral-sh.uv_Microsoft.Winget.Source_8wekyb3d8bbwe\uv.exe`.
 - Shells: Git Bash and Windows PowerShell 5.1. `VAR=value uv run ...` works in
   Git Bash; in PowerShell set `$env:VAR = "value"` first.
 - Git: `.gitattributes` stores every text file as LF (`.bat` launchers are CRLF
@@ -101,6 +104,11 @@ check the release notes and run every script.
 - On the old Fedora machine Blender was the Flatpak and rendered on the Intel
   iGPU (about 4 s a final frame); keep files Blender touches under the project,
   since the Flatpak's `/tmp` was private.
+- Blender exits 0 after a `--python` script raises, unless it runs with
+  `--python-exit-code 1` (make.py passes it). Without it, a crashed render looked
+  like a success (see `docs/showcase/film-that-finished-early.md`).
+- Strip `frame_final_end` is deprecated in 5.x (gone in 6.0); `right_handle` is the
+  same frame ("the first frame where the strip no longer contributes").
 - Blender 5.x API notes, found while writing `video/blender/`:
   - Actions are layered: find an F-curve through
     `bpy_extras.anim_utils.action_get_channelbag_for_slot(action, slot)`.
