@@ -4,6 +4,7 @@ graphics can stick to the scene), so both see exactly the same cameras.
 
 Positions are metres, rotations are world-from-camera matrices (columns: camera
 x, camera y, camera -forward), lens is the focal length in mm on a 36 mm sensor.
+ortho is the width an orthographic camera shows (m), 0 for a perspective camera.
 """
 
 import numpy as np
@@ -100,7 +101,11 @@ def shot_path(shot, first, count, points, fps):
     rot = np.stack([look_at(pos[i], target[i], up) for i in range(count)])
     fwd = -rot[:, :, 2]
     dist = np.maximum(0.02, np.einsum("ij,ij->i", focus - pos, fwd))
-    return {"pos": pos, "rot": rot, "lens": lens, "focus": dist}
+    ortho = np.zeros(count)
+    if spec.get("ortho"):
+        a, b = spec["ortho"]
+        ortho = (a + (b - a) * w[:, 0]) * M
+    return {"pos": pos, "rot": rot, "lens": lens, "focus": dist, "ortho": ortho}
 
 
 def film_paths(scene):
@@ -120,6 +125,11 @@ def project(paths, frame, world_m, aspect):
     p = np.atleast_2d(world_m) - paths["pos"][frame]
     cam = p @ paths["rot"][frame]  # world -> camera axes
     depth = -cam[:, 2]
+    width = paths["ortho"][frame]
+    if width > 0:  # orthographic: no perspective divide
+        u = 0.5 + cam[:, 0] / width
+        v = 0.5 - aspect * cam[:, 1] / width
+        return np.stack([u, v], 1), depth
     k = paths["lens"][frame] / SENSOR
     u = 0.5 + k * cam[:, 0] / depth
     v = 0.5 - k * aspect * cam[:, 1] / depth

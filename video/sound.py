@@ -2,8 +2,9 @@
 
     uv run video/sound.py            # -> video/build/sound/horizon-arm-score.wav
 
-Everything is placed from video/build/scene/scene.json, so it stays in sync when
-the storyboard changes:
+(HORIZON_FILM picks another film, see film.py; its score is in sound_films.py.)
+Everything is placed from the film's scene.json, so it stays in sync when the
+storyboard changes. The launch film's:
   score     a pad-and-pulse score in D minor that follows the cuts (120 bpm, so the
             product shots land on the beat), resolving to D major on the mate
   the arm   stepper whine from the real joint and lift speeds, magnet clicks when
@@ -17,14 +18,17 @@ make.py uses this track when video/music/ has no track of its own.
 """
 
 import json
+import sys
 import wave
 from pathlib import Path
 
 import numpy as np
 
 HERE = Path(__file__).resolve().parent
-BUILD = HERE / "build"
-OUT = BUILD / "sound" / "horizon-arm-score.wav"
+sys.path.insert(0, str(HERE))
+import film as films
+
+FILM = films.current()
 SR = 48000
 BEAT = 0.5  # s (120 bpm)
 rng = np.random.default_rng(1858)
@@ -227,7 +231,11 @@ class Film:
                 self.titles.append(
                     (self.shot[shot["name"]] + g["t0"], self.shot[shot["name"]] + g["t1"], g)
                 )
-        self.events = {e["kind"] + ":" + e["move"]: e["frame"] / self.fps for e in scene["events"]}
+        self.events = {
+            e["kind"] + ":" + e["move"]: e["frame"] / self.fps
+            for e in scene["events"]
+            if e["frame"] is not None  # an event the film never shows
+        }
 
     def title(self, style, n=0):
         return [t for t in self.titles if t[2]["style"] == style][n]
@@ -446,7 +454,7 @@ def vision(mix, film, t0, t1):
         mix.add(snap + 2.2 + i * 0.1, sine(f, 0.9, 5), -21, verb=0.6)
 
 
-def arm(mix, film):
+def arm(mix, film, clock=True):
     """Stepper whine from the joint and lift speeds, magnet clicks, and the chess clock."""
     tr, fps = film.s["tracks"], film.fps
     shot = np.asarray(tr["shot"])
@@ -477,6 +485,8 @@ def arm(mix, film):
             -15 if on else -19,
             verb=0.2,
         )
+    if not clock:
+        return
     # the chess clock runs on game time: it slows in the slow motion, stops for the mate
     game = np.asarray(tr["game"])
     mate_at = film.title("mate")[0]
@@ -501,15 +511,22 @@ def write(path, audio):
 
 
 def main():
-    scene = json.loads((BUILD / "scene" / "scene.json").read_text())
+    scene = json.loads((FILM.scene / "scene.json").read_text())
     film = Film(scene)
     mix = Mix(film.length + 0.5)
-    score(mix, film)
-    graphics(mix, film)
-    arm(mix, film)
+    if FILM.name == films.LAUNCH:
+        score(mix, film)
+        graphics(mix, film)
+        arm(mix, film)
+    else:
+        import sound_films
+
+        sound_films.SCORES[FILM.name](mix, film)
     audio = mix.render()[: int(film.length * SR)]
-    write(OUT, audio)
-    print(f"soundtrack: {OUT.relative_to(HERE.parent)} ({film.length:.1f} s, {SR} Hz stereo)")
+    write(FILM.score, audio)
+    print(
+        f"soundtrack: {FILM.score.relative_to(HERE.parent)} ({film.length:.1f} s, {SR} Hz stereo)"
+    )
 
 
 if __name__ == "__main__":

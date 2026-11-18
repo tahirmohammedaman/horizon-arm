@@ -2,8 +2,9 @@
 
     uv run video/titles.py [--quality preview|final] [--at F,F,...]
 
-Reads the graphics from video/build/scene/scene.json (export_scene.py fills in the
-numbers and resolves the points they pin to) and writes video/build/titles/<quality>/:
+Reads the graphics from the film's scene.json (export_scene.py fills in the numbers
+and resolves the points they pin to) and writes <build>/titles/<quality>/ (build is
+video/build/ for the launch film, video/build/<name>/ for another; see film.py):
     <n>_<shot>/####.png   one graphic's frames (RGBA)
     index.json            where each one starts in the film, for edit.py
 --at renders only those film frames, composited over the stills (make.py stills).
@@ -13,8 +14,10 @@ round the king) project 3D points with the same cameras Blender renders (cameras
 The 3D render does not need redoing when only the graphics change.
 
 The type: Unbounded (the wordmark and CHECKMATE), Manrope (headlines), JetBrains Mono
-(tags, numbers, HUD), Playfair Display Italic (the 1858 chapter). All four are in
-fonts/ under the SIL OFL. Sizes and positions below are in pixels of a 1920x1080 frame.
+(tags, numbers, HUD), Playfair Display Italic (the 1858 chapter); the other films use
+Geist, Geist Mono and Instrument Serif. All are in fonts/ under the SIL OFL. Sizes and positions below are in pixels of a 1920x1080 frame.
+The styles of the other films (dimension lines, the reach map, path traces, ...) are
+in titles_films.py.
 """
 
 import argparse
@@ -35,13 +38,19 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import cameras
+import film
 
-BUILD = HERE / "build"
+FILM = film.current()
 FONTS = {
     "display": "Unbounded.ttf",
     "sans": "Manrope.ttf",
     "mono": "JetBrainsMono.ttf",
     "serif": "PlayfairDisplay-Italic.ttf",
+    # the other films (titles_films.py)
+    "geist": "Geist.ttf",
+    "gmono": "GeistMono.ttf",
+    "iserif": "InstrumentSerif.ttf",
+    "iserif-i": "InstrumentSerif-Italic.ttf",
 }
 WHITE = (247, 245, 240)
 SOFT = (216, 219, 225)
@@ -304,9 +313,10 @@ def sweep(img, p, width_px, strength=1.0):
 
 class Context:
     def __init__(self, quality):
-        self.scene = json.loads((BUILD / "scene" / "scene.json").read_text())
-        self.size = (1920, 1080) if quality == "final" else (960, 540)
-        self.s = self.size[0] / 1920
+        self.scene = json.loads((FILM.scene / "scene.json").read_text())
+        w, h = self.scene.get("resolution", (1920, 1080))
+        self.size = (w, h) if quality == "final" else (w // 2, h // 2)
+        self.s = min(self.size) / 1080  # 1 on a final frame, either way up
         self.fps = self.scene["fps"]
         self.paths = cameras.film_paths(self.scene)
         self.points = cameras.Points(self.scene)
@@ -1212,6 +1222,14 @@ STYLES = {
 }
 
 
+@lru_cache(1)
+def styles():
+    """The launch film's styles plus the other films' (imported late: they use the helpers here)."""
+    import titles_films
+
+    return {**STYLES, **titles_films.STYLES}
+
+
 # --- Frames ----------------------------------------------------------------------------------
 
 
@@ -1241,7 +1259,7 @@ def draw(item, i):
     """Frame i of one graphic."""
     out = Image.new("RGBA", CTX.size, (0, 0, 0, 0))
     g = item["g"]
-    STYLES[g["style"]](out, g, i / CTX.fps, item["length"] / CTX.fps, item["first"] + i, CTX)
+    styles()[g["style"]](out, g, i / CTX.fps, item["length"] / CTX.fps, item["first"] + i, CTX)
     return out
 
 
@@ -1269,14 +1287,14 @@ def main():
     init(a.quality)
     if a.at:
         for f in (int(x) for x in a.at.split(",")):
-            still = BUILD / "stills" / f"still_{f:04d}.png"
+            still = FILM.build / "stills" / f"still_{f:04d}.png"
             img = Image.open(still).convert("RGBA")
             layer = compose(f - 1)
             if layer.size != img.size:
                 layer = layer.resize(img.size, Image.Resampling.LANCZOS)
             Image.alpha_composite(img, layer).convert("RGB").save(still)
         return
-    out = BUILD / "titles" / a.quality
+    out = FILM.build / "titles" / a.quality
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
     items = graphics(CTX.scene)

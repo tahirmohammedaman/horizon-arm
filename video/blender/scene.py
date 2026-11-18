@@ -1,4 +1,5 @@
-"""Build the film's Blender scene from video/build/scene/ and render it.
+"""Build the film's Blender scene from its build folder's scene/ and render it
+(video/build/scene/ for the launch film; HORIZON_FILM picks another, see film.py).
 
     blender -b --factory-startup --python video/blender/scene.py -- [options]
 
@@ -6,8 +7,8 @@ Options (after the --):
     --quality preview|final   preview = half resolution, fewer samples
     --frames A-B              render these frames (1-based, inclusive); default all
     --stills F,F,...          render single frames to <out>/still_####.png instead
-    --out DIR                 where frames go (default video/build/frames/<quality>)
-    --save                    also save video/build/horizon-arm.blend (open it to inspect)
+    --out DIR                 where frames go (default <build>/frames/<quality>)
+    --save                    also save <build>/horizon-arm[-name].blend (open it to inspect)
     --no-render               only build (and save)
 
 make.py runs this for you. Everything is keyed frame by frame from scene.json:
@@ -30,9 +31,9 @@ sys.path[:0] = [str(HERE), str(HERE.parent)]
 import look
 
 import cameras
+import film
 
-VIDEO = HERE.parent
-BUILD = VIDEO / "build"
+FILM = film.current()
 M = 0.001  # the CAD's mm -> Blender metres
 LINEAR = 1  # keyframe interpolation enum index
 
@@ -131,7 +132,10 @@ def shot_camera(shot, first, count, paths):
     data.sensor_width = cameras.SENSOR
     data.sensor_fit = "HORIZONTAL"
     data.clip_start, data.clip_end = 0.01, 40.0
-    data.dof.use_dof = True
+    ortho = paths["ortho"][first : first + count]
+    if ortho.max() > 0:
+        data.type = "ORTHO"
+    data.dof.use_dof = bool(ortho.max() == 0)
     data.dof.aperture_fstop = spec["fstop"]
     data.dof.aperture_blades = 7
     cam = link(bpy.data.objects.new(f"cam {shot['name']}", data))
@@ -148,8 +152,11 @@ def shot_camera(shot, first, count, paths):
     for i in range(3):
         bake(cam, "location", pos[:, i], i, f0)
         bake(cam, "rotation_euler", [r[i] for r in rots], i, f0)
-    bake(data, "lens", paths["lens"][span], 0, f0)
-    bake(data, "dof.focus_distance", paths["focus"][span], 0, f0)
+    if data.type == "ORTHO":
+        bake(data, "ortho_scale", ortho, 0, f0)
+    else:
+        bake(data, "lens", paths["lens"][span], 0, f0)
+        bake(data, "dof.focus_distance", paths["focus"][span], 0, f0)
     return cam
 
 
@@ -184,7 +191,8 @@ def build(scene_json, meshes):
     scene = bpy.context.scene
     scene.render.fps = fps
     scene.frame_start, scene.frame_end = 1, n
-    mats = look.Materials({v: k for k, v in s["palette"].items()})
+    colors = s.get("colors", {})
+    mats = look.Materials({v: k for k, v in s["palette"].items()}, colors.get("accent"))
 
     # CAD groups: an empty per group, the parts parented to it in its own frame.
     groups = {}
@@ -202,7 +210,7 @@ def build(scene_json, meshes):
     for o in s["objects"]:
         me = make_mesh(o["name"], meshes, o["mesh"])
         obj = link(bpy.data.objects.new(f"{o['group']}: {o['name']}", me), groups[o["group"]])
-        me.materials.append(look.object_material(mats, o))
+        me.materials.append(look.object_material(mats, o, s["look"]))
         pivot = np.asarray(o["pivot"]) * M
         obj.location = pivot
         if "explode" in o:  # staggered: each part leaves at its own delay
@@ -241,10 +249,8 @@ def build(scene_json, meshes):
             bake_transform(body, arr[:, :3], arr[:, 3])
 
     # Studio, lights, and the light channels over time.
-    look.world(haze=0.003)
-    look.cyclorama(mats)
     lamp = Vector(s["anchors"]["lamp"]) * M
-    look.rig(mats, lamp, Vector(s["anchors"]["mate"]) * M)
+    look.setup(s["look"], mats, scene, lamp, Vector(s["anchors"]["mate"]) * M, colors)
     levels = light_levels(s["lights"], n, fps)
     magnet = np.convolve(np.asarray(tr["magnet"]), np.ones(5) / 5, mode="same")
     levels["nose"] = levels.get("power", np.zeros(n)) * (1 + 3 * magnet)
@@ -264,22 +270,66 @@ def build(scene_json, meshes):
         if first == 0:
             scene.camera = cam
         first += count
-    look.compositor(scene)
+    hide(s, groups)
     return scene
+
+
+def hide(s, groups):
+    """Groups a shot leaves out (its "hide" option), as a drawing omits a part: the
+    lamp over a plan view, say."""
+    fps, first, keys = s["fps"], 0, {}
+    for shot in s["shots"]:
+        count = round(shot["duration"] * fps)
+        for g in shot.get("hide", ()):
+            keys.setdefault(g, []).append((first + 1, first + count + 1))
+        first += count
+    for g, spans in keys.items():
+        for obj in groups[g].children_recursive:
+            obj.hide_render = False
+            obj.keyframe_insert("hide_render", frame=1)
+            for a, b in spans:
+                for frame, hidden in ((a, True), (b, False)):
+                    obj.hide_render = hidden
+                    obj.keyframe_insert("hide_render", frame=frame)
+
+
+def sharp_cuts(scene, s):
+    """No motion blur on the frames either side of a cut. Blender blurs between a frame
+    and its neighbour, and across a cut the arm jumps to the next shot's pose, which
+    smeared it over the last frame of one shot and the first of the next."""
+    shutter = scene.render.motion_blur_shutter
+    path = "render.motion_blur_shutter"
+    first = 0
+    for shot in s["shots"][:-1]:
+        first += round(shot["duration"] * s["fps"])
+        cut = first + 1  # 1-based first frame of the next shot
+        for frame, value in ((cut - 2, shutter), (cut - 1, 0.0), (cut, 0.0), (cut + 1, shutter)):
+            scene.render.motion_blur_shutter = value
+            scene.keyframe_insert(path, frame=frame)
+    scene.render.motion_blur_shutter = shutter
+    ad = scene.animation_data
+    if ad and ad.action:
+        bag = anim_utils.action_get_channelbag_for_slot(ad.action, ad.action_slot)
+        for fc in bag.fcurves:
+            if fc.data_path == path:
+                for k in fc.keyframe_points:
+                    k.interpolation = "CONSTANT"
 
 
 def main():
     a = args()
-    s = json.loads((BUILD / "scene" / "scene.json").read_text())
-    meshes = np.load(BUILD / "scene" / "meshes.npz")
+    s = json.loads((FILM.scene / "scene.json").read_text())
+    meshes = np.load(FILM.scene / "meshes.npz")
     scene = build(s, meshes)
-    res = (1920, 1080) if a.quality == "final" else (960, 540)
-    look.render_settings(scene, a.quality, res)
+    w, h = s["resolution"]
+    res = (w, h) if a.quality == "final" else (w // 2, h // 2)
+    look.render_settings(scene, a.quality, res, s["look"])
+    sharp_cuts(scene, s)
     if a.save or a.no_render:
-        bpy.ops.wm.save_as_mainfile(filepath=str(BUILD / "horizon-arm.blend"))
+        bpy.ops.wm.save_as_mainfile(filepath=str(FILM.blend))
     if a.no_render:
         return
-    out = Path(a.out) if a.out else BUILD / "frames" / a.quality
+    out = Path(a.out) if a.out else FILM.build / "frames" / a.quality
     out.mkdir(parents=True, exist_ok=True)
     if a.stills:
         for f in (int(x) for x in a.stills.split(",")):

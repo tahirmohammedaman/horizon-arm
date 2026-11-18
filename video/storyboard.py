@@ -2,21 +2,15 @@
 export_scene.py (what the arm and pieces do) and, through scene.json, by the
 Blender scripts (cameras, lights) and titles.py (text).
 
-Units are the CAD's: mm, degrees, world frame from cad/config.py
-(+Y from the arm toward the board, +Z up). Times are seconds.
-
-Points (camera positions, targets, focus) are given as:
-    (x, y, z)                    a fixed world point
-    at("c6", dz=40)              a square, pocket ("capL1") or slot centre on the board
-    at("board"|"dock"|"lamp"|"spine_top"|"origin", ...)   named spots from config.py
-    at("effector"|"pod"|"link1"|"link2", ...)              follows a moving part
-    at("piece:b5", ...)          follows the piece that starts the film on b5
-`smooth` (seconds) on a camera eases a followed point, like a camera operator.
+The helpers the shots are written with (at, cam, shot, text, ...) and the
+way points are given are in shots.py.
 
 Text may use the numbers in {braces}; export_scene.py computes them from the CAD
 (see FACTS there), so a design change updates the titles too. How each title style
 looks and moves is in titles.py.
 """
+
+from shots import PARK, at, cam, game, glide, hold, leak, orbit, over, shot, text
 
 FPS = 30
 TITLE = "HORIZON ARM"
@@ -35,114 +29,6 @@ GAME = [
 ]
 HUMAN_THINKS = 2.4  # s the arm waits on its dock for the human's reply
 MATE_SQUARE = "e8"  # the mated king, lit by the "mate" light
-
-
-# --- helpers (keep the shot list readable) ---------------------------------------
-
-
-def at(name, dx=0.0, dy=0.0, dz=0.0):
-    return {"at": name, "off": [dx, dy, dz]}
-
-
-def over(square, z=None):
-    """Arm pose: nose over a square at lift z (None = carry height)."""
-    return {"square": square, "z": z}
-
-
-def joints(theta1, theta2, z=None):
-    return {"joints": [theta1, theta2], "z": z}
-
-
-PARK = {"park": True}
-
-
-def hold(pose):
-    return {"kind": "hold", "a": pose}
-
-
-def glide(a, b, ease="inout"):
-    """Joint-space move from pose a to pose b over the whole shot."""
-    return {"kind": "glide", "a": a, "b": b, "ease": ease}
-
-
-def game(start, speed=((0.0, 1.0),)):
-    """Play the game; `start` = game time (s) at the start of this shot.
-
-    speed: [(t, rate), ...] keys over the shot (linear between them), for a speed
-    ramp: rate 0.3 is a third of real time.
-    """
-    return {"kind": "game", "start": start, "speed": [list(k) for k in speed]}
-
-
-def cam(pos, target, lens=50.0, fstop=5.6, focus=None, ease="inout", smooth=0.0, up=None):
-    """Camera move over the shot. pos/target/lens/focus: one value, or (start, end).
-
-    focus defaults to the target. fstop is a real f-number (the scene is life-size).
-    """
-    return {
-        "pos": _pair(pos),
-        "target": _pair(target),
-        "lens": _pair(lens),
-        "fstop": fstop,
-        "focus": _pair(focus if focus is not None else target),
-        "ease": ease,
-        "smooth": smooth,
-        "up": up,
-    }
-
-
-def orbit(center, radius, height, az, lens=50.0, fstop=5.6, ease="inout"):
-    """Circle round `center`; az (start, end) in degrees, 0 = from +Y (the human's seat)."""
-    return {
-        "orbit": {"center": center, "radius": radius, "height": height, "az": list(az)},
-        "target": [center, center],
-        "lens": _pair(lens),
-        "fstop": fstop,
-        "focus": [center, center],
-        "ease": ease,
-        "smooth": 0.0,
-        "up": None,
-    }
-
-
-def text(t0, t1, line, sub="", style="callout", pin=None, **extra):
-    """A graphic over the film from t0 to t1 (seconds from the start of this shot;
-    t1 may run on into the next shots, t0 may start before the cut).
-
-    style (see titles.py):
-      "intro"    the opening line on the horizon      "title"   the wordmark
-      "callout"  lower-left headline, with a tag ("01", "THE CROWN") and maybe a pin
-      "chapter"  the Opera Game card                  "ticker"  the move list
-      "mark"     a ring on the board round `pin`      "vision"  the robot's camera feed
-      "mate"     CHECKMATE                             "end"     the last card
-      "leak"     a light leak over a cut
-    pin: a point (as for cameras) the graphic points at; extra: style options.
-    """
-    return {"t0": t0, "t1": t1, "text": line, "sub": sub, "style": style, "pin": pin, **extra}
-
-
-def leak(at_cut=0.0, length=0.7):
-    """A warm light leak across the cut at the start of this shot."""
-    return text(at_cut - length / 2, at_cut + length / 2, "", style="leak")
-
-
-def shot(name, duration, camera, arm, titles=(), explode=None):
-    """explode: [(t, amount 0..1), ...] keys within the shot (exploded view)."""
-    return {
-        "name": name,
-        "duration": duration,
-        "camera": camera,
-        "arm": arm,
-        "titles": list(titles),
-        "explode": explode or [],
-    }
-
-
-def _pair(v):
-    """(start, end) from one value or a pair. Points have 3 values, so 2 = a pair."""
-    if isinstance(v, (list, tuple)) and len(v) == 2:
-        return list(v)
-    return [v, v]
 
 
 # --- The shots -------------------------------------------------------------------------

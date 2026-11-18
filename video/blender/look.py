@@ -1,9 +1,16 @@
-"""The look: materials, the dark studio, the light rig and the compositor.
+"""The look: materials, the studio, the light rig and the compositor.
 
 Runs inside Blender (imported by scene.py). Sizes are in metres, as in the scene.
 Every light level that changes during the film is a "channel" (see LIGHTS in
 storyboard.py); `channels` maps each channel to the (datablock, data path, scale)
 triples that scene.py keys over time.
+
+A film picks its look with LOOK in its storyboard:
+  night     the launch film: a dark cyclorama, the orange horizon, bloom
+  drafting  the technical film: pale paper studio, a millimetre grid, overcast light
+  daylight  the reset film: a white seamless floor and a big soft window light
+In the other looks two more channels exist: "xray" fades the housings a film names
+(XRAY in its storyboard) to glass, and "belts" lights the belts in the accent colour.
 """
 
 import math
@@ -53,18 +60,23 @@ class Materials:
     """Builds one material per colour (plus the lit variants) and records the
     emission sockets that light channels drive."""
 
-    def __init__(self, palette: dict[str, str]):
+    def __init__(self, palette: dict[str, str], accent: str | None = None):
         self.palette = palette  # name -> hex
+        self.accent = hex_rgb(accent)[:3] if accent else ORANGE  # the glow of accents, belts
         self.cache = {}
         self.channels = {}  # channel -> [(id_data, data_path, scale)]
 
-    def get(self, hex_color: str, role: str | None, lit: str | None = None, strength=0.0):
-        """Material for a colour. `lit` = the channel that drives its emission."""
-        key = (hex_color, lit, strength)
+    def get(
+        self, hex_color: str, role: str | None, lit: str | None = None, strength=0.0, xray=False
+    ):
+        """Material for a colour. `lit` = the channel that drives its emission; `xray`:
+        the "xray" channel fades it to glass."""
+        key = (hex_color, lit, strength, xray)
         if key in self.cache:
             return self.cache[key]
         spec = SURFACES.get(role or "", {"rough": 0.45})
         name = f"{role or hex_color}{'_' + lit if lit else ''}{'_' + str(strength) if lit else ''}"
+        name += "_xray" if xray else ""
         mat = bpy.data.materials.new(name)
         nt = mat.node_tree if mat.node_tree else None
         if nt is None:
@@ -83,13 +95,31 @@ class Materials:
         if spec.get("print"):
             self._layer_lines(nt, bsdf)
         if lit:
-            glow = ORANGE if role == "ACCENT" else (1.0, 0.82, 0.62)
+            glow = self.accent if role == "ACCENT" or lit == "belts" else (1.0, 0.82, 0.62)
             inp["Emission Color"].default_value = (*glow, 1.0)
             inp["Emission Strength"].default_value = 0.0
             path = f'nodes["{bsdf.name}"].inputs["Emission Strength"].default_value'
             self.channels.setdefault(lit, []).append((nt, path, strength))
+        if xray:
+            self._glass(mat, nt, bsdf)
         self.cache[key] = mat
         return mat
+
+    def _glass(self, mat, nt, bsdf):
+        """Alpha = 1 - 0.88 * the "xray" channel: the housing fades to a ghost of itself."""
+        level = nt.nodes.new("ShaderNodeMath")
+        level.operation = "MULTIPLY"
+        level.inputs[0].default_value = 0.88
+        level.inputs[1].default_value = 0.0  # keyed by the xray channel
+        alpha = nt.nodes.new("ShaderNodeMath")
+        alpha.operation = "SUBTRACT"
+        alpha.inputs[0].default_value = 1.0
+        nt.links.new(level.outputs[0], alpha.inputs[1])
+        nt.links.new(alpha.outputs[0], bsdf.inputs["Alpha"])
+        mat.surface_render_method = "BLENDED"
+        mat.use_transparency_overlap = False
+        path = f'nodes["{level.name}"].inputs[1].default_value'
+        self.channels.setdefault("xray", []).append((nt, path, 1.0))
 
     @staticmethod
     def _layer_lines(nt, bsdf):
@@ -120,9 +150,13 @@ class Materials:
         links.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
 
-def object_material(mats: Materials, obj: dict):
+def object_material(mats: Materials, obj: dict, look: str = "night"):
     """Pick the material of a CAD object; the lit parts get an emission channel."""
     role, name = obj["role"], obj["name"].lower()
+    if obj.get("xray"):
+        return mats.get(obj["color"], role, xray=True)
+    if role == "BELT" and look != "night":
+        return mats.get(obj["color"], role, "belts", 4.0)
     if role == "ACCENT":
         if "nose light" in name:
             return mats.get(obj["color"], role, "nose", 8.0)
@@ -136,11 +170,10 @@ def object_material(mats: Materials, obj: dict):
 # --- Studio --------------------------------------------------------------------------
 
 
-def cyclorama(mats: Materials):
-    """Dark sweep behind and under the machine, with the orange horizon glowing on
-    the back wall. Floor at the deck plate's underside."""
-    floor_z, wall_y, radius, width = -0.012, -2.6, 1.4, 16.0
-    profile = [(6.0, floor_z)]
+def sweep(name: str, wall_y=-2.6, radius=1.4, width=16.0, front=6.0):
+    """A studio sweep: floor at the deck plate's underside, curving up into a back wall."""
+    floor_z = -0.012
+    profile = [(front, floor_z)]
     for i in range(17):  # quarter circle from the floor up into the wall
         a = math.radians(90 * i / 16)
         profile.append(
@@ -152,12 +185,18 @@ def cyclorama(mats: Materials):
         verts += [(x, y, z) for y, z in profile]
     n = len(profile)
     faces = [(i, i + 1, n + i + 1, n + i) for i in range(n - 1)]
-    me = bpy.data.meshes.new("cyclorama")
+    me = bpy.data.meshes.new(name)
     me.from_pydata(verts, [], faces)
     me.shade_smooth()
-    obj = bpy.data.objects.new("cyclorama", me)
+    obj = bpy.data.objects.new(name, me)
     bpy.context.scene.collection.objects.link(obj)
+    return obj
 
+
+def cyclorama(mats: Materials):
+    """Dark sweep behind and under the machine, with the orange horizon glowing on
+    the back wall."""
+    obj = sweep("cyclorama")
     mat = bpy.data.materials.new("studio")
     mat.use_nodes = True
     nt = mat.node_tree
@@ -306,7 +345,7 @@ def rig(mats: Materials, lamp_xyz: Vector, mate_xyz: Vector):
 # --- Render and compositor -----------------------------------------------------------
 
 
-def render_settings(scene, quality: str, resolution: tuple[int, int]):
+def render_settings(scene, quality: str, resolution: tuple[int, int], kind: str = "night"):
     final = quality == "final"
     scene.render.engine = "BLENDER_EEVEE"
     scene.render.resolution_x, scene.render.resolution_y = resolution
@@ -328,10 +367,10 @@ def render_settings(scene, quality: str, resolution: tuple[int, int]):
     vs = scene.view_settings
     try:
         vs.view_transform = "AgX"
-        vs.look = "AgX - Medium High Contrast"
+        vs.look = "AgX - Medium High Contrast" if kind == "night" else "AgX - Base Contrast"
     except TypeError:
         pass
-    vs.exposure = 0.0
+    vs.exposure = 0.0 if kind == "night" else 0.35
     ims = scene.render.image_settings
     ims.file_format = "PNG"
     ims.color_mode = "RGB"
@@ -375,3 +414,221 @@ def compositor(scene):
     links.new(by_id(vignette.outputs, "Result_Color"), out.inputs[0])
     scene.compositing_node_group = ng
     scene.render.use_compositing = True
+
+
+# --- The other looks: drafting (the technical film) and daylight (the reset film) -----
+
+STUDIOS = {
+    # paper: the sweep's colour (sRGB); grid: mm-grid lines on the floor (minor, major
+    # spacing in m, darkness); sky: the world's colour and strength (ambient fill)
+    "drafting": {
+        "paper": (0.83, 0.85, 0.87),
+        "grid": (0.01, 0.05, 0.10),
+        "sky": ((0.80, 0.84, 0.90), 0.55),
+        "glow": 0.25,
+    },
+    "daylight": {
+        "paper": (0.95, 0.94, 0.92),
+        "grid": None,
+        "sky": ((0.78, 0.86, 1.0), 0.35),
+        "glow": 0.12,
+    },
+}
+
+
+def paper(mats: Materials, kind: str, colors: dict):
+    """The sweep for the light looks: a matte paper colour, and in the drafting look a
+    millimetre grid on the floor (10 mm lines, darker every 50 mm), centred on the
+    shoulder axis like the CAD's own frame, fading out up the back wall."""
+    spec = {**STUDIOS[kind], **{k: colors[k] for k in ("paper",) if k in colors}}
+    obj = sweep(f"{kind} sweep", wall_y=-1.6, radius=1.0)
+    mat = bpy.data.materials.new(f"{kind} paper")
+    mat.use_nodes = True
+    nt = mat.node_tree
+    n, links = nt.nodes, nt.links
+    bsdf = n["Principled BSDF"]
+    bsdf.inputs["Roughness"].default_value = 0.9
+    bsdf.inputs["Specular IOR Level"].default_value = 0.2
+    paper_hex = spec["paper"]
+    if not isinstance(paper_hex, str):
+        paper_hex = "#{:02X}{:02X}{:02X}".format(*(round(c * 255) for c in paper_hex))
+    base = hex_rgb(paper_hex)
+    bsdf.inputs["Base Color"].default_value = base
+    bsdf.inputs["Emission Color"].default_value = base  # a little self-light: walls stay pale
+    bsdf.inputs["Emission Strength"].default_value = spec["glow"]
+    if spec["grid"]:
+        minor, major, dark = spec["grid"]
+        coord = n.new("ShaderNodeTexCoord")
+        xyz = n.new("ShaderNodeSeparateXYZ")
+        links.new(coord.outputs["Object"], xyz.inputs[0])
+
+        def lines(spacing, width):
+            """1 on a grid line (spacing m, line width m), 0 between."""
+            out = None
+            for axis in ("X", "Y"):
+                wrap = n.new("ShaderNodeMath")
+                wrap.operation = "PINGPONG"
+                wrap.inputs[1].default_value = spacing / 2
+                links.new(xyz.outputs[axis], wrap.inputs[0])
+                near = n.new("ShaderNodeMath")
+                near.operation = "LESS_THAN"
+                near.inputs[1].default_value = width / 2
+                links.new(wrap.outputs[0], near.inputs[0])
+                if out is None:
+                    out = near.outputs[0]
+                else:
+                    both = n.new("ShaderNodeMath")
+                    both.operation = "MAXIMUM"
+                    links.new(out, both.inputs[0])
+                    links.new(near.outputs[0], both.inputs[1])
+                    out = both.outputs[0]
+            return out
+
+        grid = n.new("ShaderNodeMath")
+        grid.operation = "MULTIPLY_ADD"  # minor * 0.35 + major
+        grid.inputs[1].default_value = 0.35
+        links.new(lines(minor, 0.0006), grid.inputs[0])
+        links.new(lines(major, 0.0012), grid.inputs[2])
+        floor = n.new("ShaderNodeMapRange")  # only on the floor, fading by 5 cm up the wall
+        floor.inputs["From Min"].default_value = 0.05
+        floor.inputs["From Max"].default_value = 0.0
+        links.new(xyz.outputs["Z"], floor.inputs["Value"])
+        amount = n.new("ShaderNodeMath")
+        amount.operation = "MULTIPLY"
+        links.new(grid.outputs[0], amount.inputs[0])
+        links.new(floor.outputs["Result"], amount.inputs[1])
+        scaled = n.new("ShaderNodeMath")
+        scaled.operation = "MULTIPLY"
+        scaled.inputs[1].default_value = dark
+        scaled.use_clamp = True
+        links.new(amount.outputs[0], scaled.inputs[0])
+        mix = n.new("ShaderNodeMix")
+        mix.data_type = "RGBA"
+        by_id(mix.inputs, "A_Color").default_value = base
+        by_id(mix.inputs, "B_Color").default_value = hex_rgb(colors.get("grid", "#3A4250"))
+        links.new(scaled.outputs[0], mix.inputs["Factor"])
+        links.new(by_id(mix.outputs, "Result_Color"), bsdf.inputs["Base Color"])
+    obj.data.materials.append(mat)
+    if kind == "drafting":  # a sheet behind the side elevation, which looks along -X
+        me = bpy.data.meshes.new("elevation sheet")
+        me.from_pydata(
+            [(-1.4, -3, -0.02), (-1.4, 3, -0.02), (-1.4, 3, 3), (-1.4, -3, 3)], [], [(0, 1, 2, 3)]
+        )
+        sheet = bpy.data.objects.new("elevation sheet", me)
+        bpy.context.scene.collection.objects.link(sheet)
+        me.materials.append(mat)
+    return obj
+
+
+def sky(kind: str):
+    color, strength = STUDIOS[kind]["sky"]
+    w = bpy.data.worlds.new(kind)
+    bpy.context.scene.world = w
+    w.use_nodes = True
+    bg = w.node_tree.nodes["Background"]
+    bg.inputs["Color"].default_value = (*(srgb_to_linear(c) for c in color), 1)
+    bg.inputs["Strength"].default_value = strength
+
+
+def soft_rig(mats: Materials, kind: str, lamp_xyz: Vector):
+    """drafting: an overcast top light, a soft key and a fill, even and shadow-light,
+    like a drawing. daylight: one big warm window light from the human's right, a cool
+    bounce from the left, and the lamp's ring light."""
+    if kind == "drafting":
+        lights = [
+            light(
+                "overcast", "AREA", (0.0, 0.15, 2.4), (0, 0.15, 0), 420, (1, 1, 1), (2.6, 2.6), 0
+            ),
+            light(
+                "key", "AREA", (1.4, 1.6, 1.3), (0, 0.1, 0.2), 120, (1.0, 0.97, 0.94), (1.6, 1.6), 0
+            ),
+            light(
+                "fill",
+                "AREA",
+                (-1.6, 1.0, 0.9),
+                (0, 0.1, 0.2),
+                60,
+                (0.92, 0.96, 1.0),
+                (1.6, 1.2),
+                0,
+            ),
+        ]
+    else:
+        lights = [
+            light(
+                "window",
+                "AREA",
+                (1.9, 0.35, 1.2),
+                (0, 0.18, 0),
+                650,
+                (1.0, 0.93, 0.84),
+                (1.2, 2.2),
+                0,
+            ),
+            light(
+                "bounce",
+                "AREA",
+                (-1.8, 0.3, 0.8),
+                (0, 0.18, 0),
+                90,
+                (0.86, 0.92, 1.0),
+                (2.0, 2.0),
+                0,
+            ),
+            light("top", "AREA", (0.0, 0.2, 2.2), (0, 0.2, 0), 120, (1, 1, 1), (1.6, 1.6), 0),
+        ]
+    ring = light(
+        "ring light",
+        "SPOT",
+        lamp_xyz - Vector((0, 0, 0.03)),
+        lamp_xyz - Vector((0, 0, 1)),
+        25,
+        (1.0, 0.93, 0.85),
+        volume=0,
+    )
+    ring.data.spot_size = math.radians(64)
+    ring.data.spot_blend = 0.35
+    ring.data.shadow_soft_size = 0.045
+    mats.channels.setdefault("ring", []).append((ring.data, "energy", ring.data.energy))
+    ring.data.energy = 0.0
+    return lights
+
+
+def light_compositor(scene):
+    """A light look keeps its whites: only a soft vignette, no bloom or dispersion."""
+    ng = bpy.data.node_groups.new("finish", "CompositorNodeTree")
+    ng.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
+    n, links = ng.nodes, ng.links
+    rl = n.new("CompositorNodeRLayers")
+    rl.scene = scene
+    mask = n.new("CompositorNodeEllipseMask")
+    mask.inputs["Size"].default_value = (1.35, 1.2)
+    blur = n.new("CompositorNodeBlur")
+    blur.inputs["Size"].default_value = (300, 300)
+    vignette = n.new("ShaderNodeMix")
+    vignette.data_type = "RGBA"
+    vignette.blend_type = "MULTIPLY"
+    vignette.inputs["Factor"].default_value = 0.12
+    out = n.new("NodeGroupOutput")
+    links.new(mask.outputs["Mask"], blur.inputs["Image"])
+    links.new(rl.outputs["Image"], by_id(vignette.inputs, "A_Color"))
+    links.new(blur.outputs["Image"], by_id(vignette.inputs, "B_Color"))
+    links.new(by_id(vignette.outputs, "Result_Color"), out.inputs[0])
+    scene.compositing_node_group = ng
+    scene.render.use_compositing = True
+
+
+def setup(kind: str, mats: Materials, scene, lamp_xyz: Vector, mate_xyz: Vector, colors=None):
+    """The studio, lights and compositor of a look."""
+    if kind == "night":
+        world(haze=0.003)
+        cyclorama(mats)
+        rig(mats, lamp_xyz, mate_xyz)
+        compositor(scene)
+        return
+    if kind not in STUDIOS:
+        raise SystemExit(f"no look '{kind}': night, {', '.join(STUDIOS)}")
+    sky(kind)
+    paper(mats, kind, colors or {})
+    soft_rig(mats, kind, lamp_xyz)
+    light_compositor(scene)
