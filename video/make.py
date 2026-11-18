@@ -104,14 +104,30 @@ def stamp(quality):
     return h.hexdigest()
 
 
+def keep(path):
+    """Never overwrite a render: move an old one aside, named by when it was made
+    (preview.mp4 -> preview-20261118-1539.mp4, frames/final -> frames/final-20261118-1541)."""
+    if not path.exists():
+        return
+    made = (path / ".stamp") if (path / ".stamp").exists() else path
+    when = time.strftime("%Y%m%d-%H%M", time.localtime(made.stat().st_mtime))
+    old = path.with_name(f"{path.stem}-{when}{path.suffix}")
+    n = 2
+    while old.exists():
+        old, n = path.with_name(f"{path.stem}-{when}-{n}{path.suffix}"), n + 1
+    path.rename(old)
+    print(f"--- kept the old {path.name} as {old.relative_to(HERE.parent)}")
+
+
 def frames_dir(quality):
-    """The frame folder for this quality; emptied if what it was rendered from changed."""
+    """The frame folder for this quality. If what it was rendered from changed, the old
+    frames are kept under a dated name and the render starts in an empty folder."""
     folder = FILM.build / "frames" / quality
     mark = folder / ".stamp"
     now = stamp(quality)
     if folder.exists() and (not mark.exists() or mark.read_text() != now):
-        print(f"--- scene changed: clearing {folder.relative_to(HERE.parent)}")
-        shutil.rmtree(folder)
+        print("--- scene changed")
+        keep(folder)
     folder.mkdir(parents=True, exist_ok=True)
     mark.write_text(now)
     return folder
@@ -155,6 +171,7 @@ def cut(quality, a):
     print(f"--- music: {track or 'none'}")
     options = ["--frames", str(folder), "--titles", str(FILM.build / "titles" / quality)]
     options += ["--out", str(out), "--fps", str(s["fps"])] + (["--music", track] if track else [])
+    keep(out)
     run(blender("edit.py", *options), "cut")
     print(f"film: {out.relative_to(HERE.parent)}")
 
@@ -267,6 +284,7 @@ def main():
         run([*py, str(HERE / "titles.py"), "--quality", a.quality, "--at", at], "graphics")
         files = [out / f"still_{f:04d}.png" for _, f in picks]
         sheet = FILM.build / "stills.jpg"
+        keep(sheet)
         contact_sheet(files, [f"{name}  ({f})" for name, f in picks], sheet)
         print(
             f"stills: {out.relative_to(HERE.parent)}, contact sheet: {sheet.relative_to(HERE.parent)}"
