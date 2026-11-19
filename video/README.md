@@ -200,6 +200,21 @@ The CAD film ("anatomy") adds, all gated by `EDGES = True` in its storyboard:
 - Title styles in `titles_cad.py` (code, viewport, axes, balloons, bom, sheet, status,
   capture, timelapse, movelog, detect, specline); the score is `anatomy` in `sound_films.py`.
 
+## Alternative scores
+
+The main film has two more soundtracks to choose from, in `sound_alts.py`: *hype* (a
+dramatic opening, then a dance-floor drop on the reveal) and *phase* (two marimbas
+phasing on one figure, clapped on game time in the game). They keep every sound
+effect of the film's score. `rescore.py` lays one on the finished cut without
+rendering anything: the picture is copied as it is, the new track is cut and faded as
+`blender/edit.py` does.
+
+```sh
+uv run video/rescore.py hype      # -> video/out/horizon-arm-alt-hype.mp4 (under a minute)
+uv run video/rescore.py phase --from video/build/anatomy/preview.mp4   # on the preview
+uv run video/sound.py --score phase   # the track alone -> build/anatomy/sound/
+```
+
 ## The studio: explore the design in Blender
 
 Not a film: a .blend to look around the design in, for anyone new to Blender.

@@ -1,6 +1,7 @@
 """The film's soundtrack, synthesised from its own timeline (numpy only).
 
     uv run video/sound.py            # -> video/build/sound/horizon-arm-score.wav
+    uv run video/sound.py --score hype   # an alternative score (sound_alts.py)
 
 (HORIZON_FILM picks another film, see film.py; its score is in sound_films.py.)
 Everything is placed from the film's scene.json, so it stays in sync when the
@@ -17,6 +18,7 @@ storyboard changes. The launch film's:
 make.py uses this track when video/music/ has no track of its own.
 """
 
+import argparse
 import json
 import sys
 import wave
@@ -519,11 +521,28 @@ def write(path, audio):
         w.writeframes(pcm.tobytes())
 
 
+def alt_score(name):
+    """Where an alternative score (sound_alts.py) of this film is written."""
+    return FILM.score.with_name(f"{FILM.score.stem}-{name}.wav")
+
+
 def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--score", help="an alternative score of this film (sound_alts.py)")
+    a = p.parse_args()
     scene = json.loads((FILM.scene / "scene.json").read_text())
     film = Film(scene)
     mix = Mix(film.length + 0.5)
-    if FILM.name == films.LAUNCH:
+    out = FILM.score
+    if a.score:
+        import sound_alts
+
+        alts = sound_alts.SCORES.get(FILM.name, {})
+        if a.score not in alts:
+            raise SystemExit(f"no score '{a.score}' for {FILM.name}: {', '.join(alts) or 'none'}")
+        alts[a.score](mix, film)
+        out = alt_score(a.score)
+    elif FILM.name == films.LAUNCH:
         score(mix, film)
         graphics(mix, film)
         arm(mix, film)
@@ -532,10 +551,8 @@ def main():
 
         sound_films.SCORES[FILM.name](mix, film)
     audio = mix.render()[: int(film.length * SR)]
-    write(FILM.score, audio)
-    print(
-        f"soundtrack: {FILM.score.relative_to(HERE.parent)} ({film.length:.1f} s, {SR} Hz stereo)"
-    )
+    write(out, audio)
+    print(f"soundtrack: {out.relative_to(HERE.parent)} ({film.length:.1f} s, {SR} Hz stereo)")
 
 
 if __name__ == "__main__":
