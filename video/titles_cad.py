@@ -216,7 +216,7 @@ def parts(ctx):
 
 def style_code(out, g, t, dur, f, ctx):
     """An editor typing the quoted lines of cad/config.py; derived values appear beside
-    them. After the last line the caret blinks at its end; a claim (the title's text),
+    them. After the last line the caret blinks on a new one; a claim (the title's text),
     if any, rises underneath. Lines are numbered from `first_line` if given, else with
     their line in the file. The typing starts `delay` s in at `cps` keys a second (sound_films.py
     clicks one key per character on the same clock)."""
@@ -226,7 +226,7 @@ def style_code(out, g, t, dur, f, ctx):
     x0, y0 = 120 * s, 250 * s
     x1 = x0 + 1180 * s
     line_h = 52 * s
-    y1 = y0 + 92 * s + line_h * len(rows) + 20 * s
+    y1 = y0 + 92 * s + line_h * (len(rows) + 1) + 20 * s  # one more line: the caret's
     a = ramp(t, 0, 0.5, smooth) * (1 - e)
     shade(out, s, 700, 520, 900, 420, 0.55, a)
     panel(out, x0, y0, x1, y1, s, a)
@@ -263,8 +263,12 @@ def style_code(out, g, t, dur, f, ctx):
         elif (t * 2.2) % 1 < 0.6:  # the caret
             rect(out, xx + 2 * s, y - 22 * s, xx + 14 * s, y + 4 * s, ORANGE, a)
     done = delay + sum(len(r[1].partition("  #")[0]) + 6 for r in rows) / cps
-    if t >= done - 6 / cps and (t * 2.2) % 1 < 0.6:  # the caret waits after the last line
-        rect(out, xx + 2 * s, y - 22 * s, xx + 14 * s, y + 4 * s, ORANGE, a)
+    if t >= done - 3 / cps:  # return: the caret waits on a new line
+        y = y0 + 110 * s + len(rows) * line_h
+        number = g["first_line"] + len(rows) if g.get("first_line") else rows[-1][0] + 1
+        text(out, x0 + 66 * s, y, f"{number}", "mono", 20 * s, 400, GHOST, a * 0.7, anchor="r")
+        if (t * 2.2) % 1 < 0.6:
+            rect(out, x0 + 94 * s, y - 22 * s, x0 + 106 * s, y + 4 * s, ORANGE, a)
     if g["text"]:
         words_rise(
             out,

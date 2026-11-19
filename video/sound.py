@@ -454,8 +454,10 @@ def vision(mix, film, t0, t1):
         mix.add(snap + 2.2 + i * 0.1, sine(f, 0.9, 5), -21, verb=0.6)
 
 
-def arm(mix, film, clock=True):
-    """Stepper whine from the joint and lift speeds, magnet clicks, and the chess clock."""
+def arm(mix, film, clock=True, gentle=False):
+    """Stepper whine from the joint and lift speeds, magnet clicks, and the chess clock.
+    gentle: a quieter, lower, rounder whine (a narrower pitch rise, no edgy overtones,
+    nothing above 1.1 kHz), for a film that would rather hum than screech."""
     tr, fps = film.s["tracks"], film.fps
     shot = np.asarray(tr["shot"])
     t1, t2 = np.asarray(tr["link1"])[:, 3], np.asarray(tr["link2"])[:, 3]
@@ -469,13 +471,20 @@ def arm(mix, film, clock=True):
     frame_t = np.arange(len(joint)) / fps
     loud = np.where(np.asarray(tr["game"]) >= 0, 1.0, 0.45)  # the motors lead only in the game
     st = np.arange(mix.n) / SR
-    for speed, base, per, gain in ((joint, 210, 3.2, -27), (zed, 150, 2.4, -30)):
+    voices = ((joint, 210, 3.2, -27), (zed, 150, 2.4, -30))
+    if gentle:
+        voices = ((joint, 170, 1.4, -34), (zed, 120, 1.0, -36))
+    for speed, base, per, gain in voices:
         sp = np.interp(st, frame_t, speed)
         f = base + per * sp
         phase = 2 * np.pi * np.cumsum(f) / SR
         amp = np.clip(sp / 40, 0, 1) ** 0.7 * np.interp(st, frame_t, loud)
-        tone = np.sin(phase) + 0.08 * np.tanh(3 * np.sin(2 * phase)) + 0.18 * np.sin(3 * phase)
-        mix.add(0, tone * amp, gain, verb=0.1)
+        if gentle:
+            tone = band((np.sin(phase) + 0.1 * np.sin(2 * phase)) * amp, 60, 1100)
+        else:
+            tone = np.sin(phase) + 0.08 * np.tanh(3 * np.sin(2 * phase)) + 0.18 * np.sin(3 * phase)
+            tone = tone * amp
+        mix.add(0, tone, gain, verb=0.1)
     magnet = np.asarray(tr["magnet"])
     for i in np.nonzero(np.diff(magnet) * same[1:])[0]:
         on = magnet[i + 1] > magnet[i]

@@ -66,6 +66,7 @@ CODE_SHOT = 7.5  # s: the typing ends at 5.45 s, then a pause with the caret, an
 FIRST_LINE = 37  # the editor numbers the quoted lines from here, one after another
 BUILD_SHOT = 8 * 2 * BEAT  # s
 BUILD_TOP = 0.745  # m, the build plane's last height: just over the lamp
+SNAP_REACH = 20  # mm: in the crown shot the bishop jumps to the nose this close (film licence)
 
 # Manufacturing drawings: a printed body each, its hidden-line views straight from the B-rep.
 # The core parts, shoulder to nose, then the piece the nose picks up.
@@ -199,7 +200,7 @@ SHOTS = [
         glide(over("e5", 120), over("d4", 100)),
         titles=[leak(), text(1.6, 5.5, TITLE, "A 3D-printed robot that plays chess.", "title")],
     ),
-    # Macro: the crown.
+    # Macro: the crown. The nose comes down and the bishop jumps up to the magnet.
     shot(
         "crown",
         4.0,
@@ -220,6 +221,7 @@ SHOTS = [
                 tag=("01", "THE CROWN"),
             )
         ],
+        snap=("g5", SNAP_REACH),
     ),
     # The pod rides the spine, with its travel dimensioned.
     shot(

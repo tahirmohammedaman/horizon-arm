@@ -184,13 +184,12 @@ def reset(mix, film):
 def typing(mix, film):
     """One key per character of the code title, on the frame the character appears
     (titles_cad.style_code types `cps` keys a second from `delay`), a heavier key for a
-    space, a return between lines (the caret stays at the end of the last one)."""
+    space, a return at the end of each line (the caret then waits on a new one)."""
     t0, _, g = film.title("code")
     first = round(t0 * film.fps)  # the title's first frame
     delay, cps = g.get("delay", 0.4), g.get("cps", 46)
     typed, last, at = 0, -1, t0
-    rows = film.s.get("code", [])
-    for i, row in enumerate(rows):
+    for row in film.s.get("code", []):
         code = row[1].partition("  #")[0]
         for ch in code:
             typed += 1  # this character shows once (t - delay) * cps reaches `typed`
@@ -203,8 +202,7 @@ def typing(mix, film):
                 pan = rng.uniform(-0.3, 0.3)
                 gain = -30 + rng.uniform(-1.5, 1.5)
                 mix.add(at, click(rng.uniform(1900, 2700), 0.03, 0.4), gain, pan=pan)
-        if i < len(rows) - 1:  # the return, in the gap before the next line
-            mix.add(at + 3 / cps, click(1250, 0.07, 1.1), -27, pan=0.2, verb=0.15)
+        mix.add(at + 3 / cps, click(1250, 0.07, 1.1), -27, pan=0.2, verb=0.15)  # the return
         typed += 6
 
 
@@ -369,7 +367,7 @@ def anatomy(mix, film):
     sub_at = film.title("end")[0] + 1.0
     mix.add(sub_at, pluck(69, 3.0, 0.9), -20, pan=-0.15, verb=0.7)
     mix.add(sub_at + 0.45, pluck(74, 4.0, 0.9), -19, pan=0.15, verb=0.8)
-    arm(mix, film)
+    arm(mix, film, gentle=True)
 
 
 SCORES = {"derived": derived, "reset": reset, "anatomy": anatomy}

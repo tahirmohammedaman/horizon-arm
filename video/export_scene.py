@@ -538,13 +538,30 @@ def keyed(keys, t):
     return keys[-1][1]
 
 
-def timeline(keyframes, ptracks):
+SNAP_PULL = 0.12  # s: the crown's jump up to the magnet
+
+
+def snap_lift(shot, u, z, rest, height, at):
+    """A shot's snap=(piece, reach): once the nose comes within `reach` mm of the
+    piece's crown, the magnet switches on and the piece jumps up to it (in SNAP_PULL s,
+    accelerating), then rides with the nose. Returns (piece z, magnet on, snap time)."""
+    tip = z + C.MAG_Z_MIN  # the nose's face, world z
+    if at is None and tip - (rest + height) <= shot["snap"][1]:
+        at = u
+    if at is None:
+        return rest, False, None
+    p = min(1.0, (u - at) / SNAP_PULL) ** 2
+    return rest + p * (tip - height - rest), True, at
+
+
+def timeline(keyframes, ptracks, start):
     n = round(sum(s["duration"] for s in SB.SHOTS) * SB.FPS)
     starts = np.cumsum([0] + [s["duration"] for s in SB.SHOTS])
     frames = {g: [] for g in MOVING}
     frames.update({"lift": [], "magnet": [], "explode": [], "shot": [], "game": []})
     piece_frames = {pid: [] for pid in ptracks}
     game_time = 0.0  # the board shows the game as far as the film has played it
+    snapped = {}  # shot index -> when its piece jumped to the magnet (s into the shot)
     for f in range(n):
         t = f / SB.FPS
         k = min(len(SB.SHOTS) - 1, int(np.searchsorted(starts, t, side="right")) - 1)
@@ -580,6 +597,14 @@ def timeline(keyframes, ptracks):
         for g in MOVING:
             p = locs[g].position
             frames[g].append([p.X, p.Y, p.Z, turns[g]])
+        lifted = None
+        if shot.get("snap"):
+            pid = shot["snap"][0]
+            rest = ptracks[pid][0][2]
+            lifted, held, snapped[k] = snap_lift(
+                shot, u, z, rest, C.PIECE_H[start[pid][1]], snapped.get(k)
+            )
+            holding = holding or held
         frames["lift"].append(z)
         frames["magnet"].append(1.0 if holding else 0.0)
         frames["explode"].append(keyed(shot["explode"], u))
@@ -589,6 +614,8 @@ def timeline(keyframes, ptracks):
         for pid, track in ptracks.items():
             a, b = track[i], track[min(i + 1, len(track) - 1)]
             piece_frames[pid].append([a[j] + (b[j] - a[j]) * w for j in range(4)])
+        if lifted is not None:
+            piece_frames[shot["snap"][0]][-1][2] = lifted
     return n, frames, piece_frames
 
 
@@ -869,7 +896,11 @@ def main():
 
     keyframes, transfers, snaps, events = game_plan(start)
     ptracks = piece_tracks(keyframes, transfers, snaps, start)
-    n, frames, piece_frames = timeline(keyframes, ptracks)
+    for sh in SB.SHOTS:  # a piece the magnet snaps up outside the game moves too
+        if sh.get("snap") and sh["snap"][0] not in ptracks:
+            sq = sh["snap"][0]
+            ptracks[sq] = [list(pieces.placement(sq, start[sq][0])) for _ in keyframes]
+    n, frames, piece_frames = timeline(keyframes, ptracks, start)
     for e in events:  # the first film frame that shows each event (None: never on screen)
         e["frame"] = next(
             (

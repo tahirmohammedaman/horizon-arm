@@ -51,3 +51,7 @@ on its own. The editor now numbers the lines 37 to 42, one after another, and th
 caret stays blinking at the end of the last line. The last line has no return key,
 so the sound matches. Only the titles and the soundtrack changed, so the re-cut
 needed no 3D rendering.
+
+Preview 6 (tag `anatomy-preview-6`) puts the caret back on a new line, numbered 43,
+and the last line gets its return key back. The editor panel is one line taller, so the
+new line sits inside it (preview 4's caret on a new line reached just past the panel's bottom edge).
