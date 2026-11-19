@@ -53,3 +53,29 @@ which is a testable claim for their final renders.
 - The light cues (when the key comes up) are `LIGHTS` in
   [`video/storyboard.py`](../../video/storyboard.py); the haze is `world(haze=...)` in
   [`video/blender/look.py`](../../video/blender/look.py).
+
+## Postscript: the anatomy final, watched live (2026-11-19)
+
+The anatomy film's final render (4167 frames at 1920x1080, same laptop) was watched
+with the GPU's own readings, sampled every 5 minutes with `nvidia-smi`: clock,
+temperature, power and the driver's throttle flags. This time the GPU *did* slow
+down, in two different ways:
+
+- **Heat, mildly.** For the first two-thirds the clock sat flat at 2490 MHz with no
+  throttle flags. From about 72 % on, at 87-89 °C, the driver flagged thermal and
+  power limits, and the average clock fell 2-7 % (2323-2482 MHz).
+- **Power, more.** Near 94 % the GPU cooled to 63-66 °C, but its power fell from
+  about 100 W to 52-57 W and the clock to 1785-1916 MHz (the flag: power cap). The
+  laptop was on mains power (79 % battery, charging), so the laptop's own power
+  management had cut the GPU's budget.
+
+So the frame time alone can't tell a slow shot from a slowing GPU; the clock and
+the flags can. The scenes still mattered more: per shot, the means run from 1.6 s
+(the code intro) to 3.9 s (the exploded view) and 4.0 s (assemble), all at full
+clock. The last two shots (mate 3.17 s, end 3.63 s) ran under the power cap, and
+this render can't separate how much of that was the cap. The whole render took 3.4 h
+(2.95 s a frame). It's the same night studio as v1, so it doesn't test the
+prediction above about the lighter looks.
+
+Evidence: [`data/anatomy-final-by-shot.csv`](data/anatomy-final-by-shot.csv), from
+the saved frames' timestamps (`video/build/anatomy/frames/final/`, not in git).

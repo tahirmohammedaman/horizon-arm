@@ -59,9 +59,10 @@ OCP_PORT=3940 uv run cad/assembly.py --arm-only  # then open http://127.0.0.1:39
 OCP_PORT=3940 uv run cad/render.py hero plan     # or write pictures to docs/images and read them
 ```
 
-The films: `uv run video/make.py stills` (the launch film) or `--film derived|reset
-stills` (the second films, `video/films/`) renders one frame per shot to a contact
-sheet in about 30 s; read it to check a film change. See `video/README.md`, "More films".
+The films: `uv run video/make.py stills` (the main film, anatomy) or `--film
+launch|derived|reset stills` (the launch film v1, the second films) renders one frame per
+shot to a contact sheet in about 30 s; read it to check a film change. See
+`video/README.md`, "More films".
 
 Use the viewer's "fit" and "iso" buttons, since `viewer.py` keeps the camera between
 runs. `render.py` sets its own camera, and is the quickest way to check how a

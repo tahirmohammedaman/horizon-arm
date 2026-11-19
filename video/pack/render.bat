@@ -4,6 +4,8 @@ rem Needs Blender 5.x. Finds the newest install under Program Files, or set BLEN
 rem to blender.exe first. Stop any time; running it again resumes, then re-cuts
 rem (so it also picks up a new track in video\music\).
 cd /d "%~dp0"
+rem The pack holds the launch film; the scripts' default film is now anatomy.
+set "HORIZON_FILM=launch"
 if not defined BLENDER for /d %%d in ("%ProgramFiles%\Blender Foundation\Blender*") do set "BLENDER=%%~d\blender.exe"
 if not defined BLENDER set "BLENDER=blender"
 "%BLENDER%" -b --factory-startup --python "%CD%\video\blender\scene.py" -- --quality final --out "%CD%\video\build\frames\final" --save

@@ -31,10 +31,12 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE.parent / "cad"), str(HERE)]
 
-from build123d import Location
+from build123d import Location, Vector
 from OCP.BRep import BRep_Tool
+from OCP.BRepAdaptor import BRepAdaptor_Curve
 from OCP.BRepLib import BRepLib_ToolTriangulatedShape
 from OCP.BRepMesh import BRepMesh_IncrementalMesh
+from OCP.GCPnts import GCPnts_TangentialDeflection
 from OCP.TopAbs import TopAbs_FACE, TopAbs_REVERSED
 from OCP.TopExp import TopExp_Explorer
 from OCP.TopLoc import TopLoc_Location
@@ -141,9 +143,38 @@ PALETTE = {
 }
 
 
+def edge_lines(shape, angular=0.25, chord=0.4):
+    """The B-rep edges of a shape as polylines (mm): the lines a CAD viewport draws.
+    Returns (points (N, 3), point count of each polyline)."""
+    pts, counts = [], []
+    for e in shape.edges():  # each edge once, though two faces share it
+        edge = e.wrapped
+        if BRep_Tool.Degenerated_s(edge):
+            continue
+        sampler = GCPnts_TangentialDeflection(BRepAdaptor_Curve(edge), angular, chord)
+        n = sampler.NbPoints()
+        if n < 2:
+            continue
+        for i in range(1, n + 1):
+            p = sampler.Value(i)
+            pts.append((p.X(), p.Y(), p.Z()))
+        counts.append(n)
+    return np.asarray(pts, np.float32).reshape(-1, 3), np.asarray(counts, np.int32)
+
+
+def drawing_lines(edges, step=0.6):
+    """2D edges from a hidden-line projection -> polylines [[x, y, x, y, ...], ...] (mm)."""
+    lines = []
+    for e in edges:
+        n = max(2, min(80, int(e.length / step) + 2))
+        pts = [e.position_at(i / (n - 1)) for i in range(n)]
+        lines.append([round(v, 2) for p in pts for v in (p.X, p.Y)])
+    return lines
+
+
 class Meshes:
     def __init__(self):
-        self.arrays, self.count = {}, 0
+        self.arrays, self.count, self.edges = {}, 0, 0
 
     def add(self, key, shape, pivot=(0.0, 0.0, 0.0)):
         v, n, f = tessellate(shape)
@@ -151,6 +182,12 @@ class Meshes:
         self.arrays[f"{key}/n"] = n
         self.arrays[f"{key}/f"] = f
         self.count += len(f)
+        if getattr(SB, "EDGES", False):  # the CAD wireframe (blender/scene.py draws it)
+            e, c = edge_lines(shape)
+            if len(c):
+                self.arrays[f"{key}/ep"] = (e - np.asarray(pivot, np.float32)) * MM
+                self.arrays[f"{key}/ec"] = c
+                self.edges += len(c)
         return key
 
 
@@ -321,7 +358,7 @@ def game_plan(squares):
       snaps      (time, [(piece id, dst, colour)]): the human's moves, which happen at
                  once (the film only ever sees them through a cut or the robot's camera)
       events     {"t", "who", "kind" ("drop" | "human"), "move", "square", "taken" (the
-                 storage slot of a captured piece)} for the titles
+                 storage slot of a captured piece), "victim" (that piece)} for the titles
     A capture takes the victim off first: the arm's go to its fans, the human's to the rails.
     Arm moves in a row are one trip off the dock. The arm move "reset" puts every
     piece back on its starting square (reset_moves).
@@ -333,6 +370,7 @@ def game_plan(squares):
     p1, p2, park_z = C.PARK
     keyframes, arm_steps, snaps, events, t0 = [], [], [], [], 0.0
     trip = []  # the arm's steps not yet flown: (src, dst, kind, piece id, move, slot)
+    victims = {}  # storage slot -> the piece taken to it: {"color", "kind", "id"}
 
     def go(src, dst):
         occupied[dst], ids[dst] = occupied.pop(src), ids.pop(src)
@@ -352,6 +390,7 @@ def game_plan(squares):
                     "move": move,
                     "square": d,
                     "taken": slot,
+                    "victim": victims.get(slot),
                 }
             )
         keyframes.extend((t0 + f[0], *f[1:]) for f in plan)
@@ -369,6 +408,11 @@ def game_plan(squares):
             steps, slot = [], None
             if dst in occupied:  # capture: the taken piece goes first
                 slot = (fans if who == "arm" else rails).pop(0)
+                victims[slot] = {
+                    "color": occupied[dst][0],
+                    "kind": occupied[dst][1],
+                    "id": ids[dst],
+                }
                 steps.append((dst, slot, occupied[dst][1], ids[dst], label, slot))
                 go(dst, slot)
             steps.append((src, dst, occupied[src][1], ids[src], label, slot))
@@ -383,7 +427,15 @@ def game_plan(squares):
             keyframes += [(t, p1, p2, park_z, False), (t + 1e-3, p1, p2, park_z, False)]
             snaps.append((t, [(pid, d, occupied[d][0]) for _, d, _, pid, _, _ in steps]))
             events.append(
-                {"t": t, "who": who, "kind": "human", "move": move, "square": dst, "taken": slot}
+                {
+                    "t": t,
+                    "who": who,
+                    "kind": "human",
+                    "move": move,
+                    "square": dst,
+                    "taken": slot,
+                    "victim": victims.get(slot),
+                }
             )
             t0 += SB.HUMAN_THINKS
             keyframes.append((t0, p1, p2, park_z, False))
@@ -486,13 +538,30 @@ def keyed(keys, t):
     return keys[-1][1]
 
 
-def timeline(keyframes, ptracks):
+SNAP_PULL = 0.12  # s: the crown's jump up to the magnet
+
+
+def snap_lift(shot, u, z, rest, height, at):
+    """A shot's snap=(piece, reach): once the nose comes within `reach` mm of the
+    piece's crown, the magnet switches on and the piece jumps up to it (in SNAP_PULL s,
+    accelerating), then rides with the nose. Returns (piece z, magnet on, snap time)."""
+    tip = z + C.MAG_Z_MIN  # the nose's face, world z
+    if at is None and tip - (rest + height) <= shot["snap"][1]:
+        at = u
+    if at is None:
+        return rest, False, None
+    p = min(1.0, (u - at) / SNAP_PULL) ** 2
+    return rest + p * (tip - height - rest), True, at
+
+
+def timeline(keyframes, ptracks, start):
     n = round(sum(s["duration"] for s in SB.SHOTS) * SB.FPS)
     starts = np.cumsum([0] + [s["duration"] for s in SB.SHOTS])
     frames = {g: [] for g in MOVING}
     frames.update({"lift": [], "magnet": [], "explode": [], "shot": [], "game": []})
     piece_frames = {pid: [] for pid in ptracks}
     game_time = 0.0  # the board shows the game as far as the film has played it
+    snapped = {}  # shot index -> when its piece jumped to the magnet (s into the shot)
     for f in range(n):
         t = f / SB.FPS
         k = min(len(SB.SHOTS) - 1, int(np.searchsorted(starts, t, side="right")) - 1)
@@ -528,6 +597,14 @@ def timeline(keyframes, ptracks):
         for g in MOVING:
             p = locs[g].position
             frames[g].append([p.X, p.Y, p.Z, turns[g]])
+        lifted = None
+        if shot.get("snap"):
+            pid = shot["snap"][0]
+            rest = ptracks[pid][0][2]
+            lifted, held, snapped[k] = snap_lift(
+                shot, u, z, rest, C.PIECE_H[start[pid][1]], snapped.get(k)
+            )
+            holding = holding or held
         frames["lift"].append(z)
         frames["magnet"].append(1.0 if holding else 0.0)
         frames["explode"].append(keyed(shot["explode"], u))
@@ -537,6 +614,8 @@ def timeline(keyframes, ptracks):
         for pid, track in ptracks.items():
             a, b = track[i], track[min(i + 1, len(track) - 1)]
             piece_frames[pid].append([a[j] + (b[j] - a[j]) * w for j in range(4)])
+        if lifted is not None:
+            piece_frames[shot["snap"][0]][-1][2] = lifted
     return n, frames, piece_frames
 
 
@@ -681,6 +760,99 @@ def engineering_facts(rows, largest_body):
     }
 
 
+VIEWS = {  # a drawing's views: direction toward the viewer, and its up
+    "top": ((0, 0, 1), (0, 1, 0)),
+    "front": ((0, -1, 0), (0, 0, 1)),
+    "side": ((1, 0, 0), (0, 0, 1)),
+    "iso": ((1, -1, 0.8), (0, 0, 1)),
+}
+
+
+def drawings():
+    """The manufacturing drawings a storyboard asks for (DRAWINGS): each part's
+    hidden-line views, straight from the B-rep, with its real size, mass and bed fit."""
+    sheets = []
+    for spec in getattr(SB, "DRAWINGS", []):
+        module = export.PARTS[spec["module"]]
+        body = next(b for b in module.printed() if b.label == spec["part"])
+        bb = body.bounding_box()
+        centre = bb.center()
+        views = {}
+        for name, (toward, up) in VIEWS.items():
+            eye = centre + Vector(toward) * 2000
+            visible, hidden = body.project_to_viewport(eye, up, centre)
+            lines_v, lines_h = drawing_lines(visible), drawing_lines(hidden)
+            xs = [v for ln in lines_v for v in ln[0::2]]
+            ys = [v for ln in lines_v for v in ln[1::2]]
+            box = [min(xs), min(ys), max(xs), max(ys)]
+            views[name] = {
+                "visible": lines_v,
+                "hidden": lines_h,
+                "box": box,
+                "symmetric": symmetry(lines_v, box),  # [about the vertical, the horizontal]
+            }
+        need, _ = export.bed_footprint(body)
+        sheets.append(
+            {
+                **spec,
+                "views": views,
+                "size": [bb.size.X, bb.size.Y, bb.size.Z],
+                "mass": budget.printed_mass([body]),
+                "volume": body.volume,
+                "bed": need,
+                "faces": len(body.faces()),
+                "edges": len(body.edges()),
+                "round": bool(  # turned about Z: the top view is a circle
+                    abs(bb.size.X - bb.size.Y) < 0.05 and all(views["top"]["symmetric"])
+                ),
+                "date": time.strftime("%Y-%m-%d"),
+            }
+        )
+        print(f"  drawing   {spec['part']}: {sum(len(v['visible']) for v in views.values())} lines")
+    return sheets
+
+
+def symmetry(lines, box, grid=0.5, share=0.97):
+    """Is a view's drawing symmetric about its box's vertical / horizontal centre line?
+    (Then the drawing gets a chain centre line there, as a draughtsman would draw it.)
+    True when nearly every line point has a mirror image within about a grid step."""
+    pts = np.array([(ln[i], ln[i + 1]) for ln in lines for i in range(0, len(ln), 2)])
+    cells = {(round(x / grid), round(y / grid)) for x, y in pts}
+    near = [(dx, dy) for dx in (-1, 0, 1) for dy in (-1, 0, 1)]
+    out = []
+    for axis in (0, 1):
+        mid = (box[axis] + box[axis + 2]) / 2
+        mirrored = pts.copy()
+        mirrored[:, axis] = 2 * mid - mirrored[:, axis]
+        hits = sum(
+            any((round(x / grid) + dx, round(y / grid) + dy) in cells for dx, dy in near)
+            for x, y in mirrored
+        )
+        out.append(bool(hits >= share * len(pts)))
+    return out
+
+
+def bill_of_materials(bodies):
+    """Printed bodies per module (count and PETG mass), as budget.py weighs them."""
+    rows = []
+    for name, module in export.PARTS.items():
+        mine = module.printed()
+        rows.append([name, len(mine), round(budget.printed_mass(mine))])
+    return rows
+
+
+def code_lines(names):
+    """The lines of cad/config.py that define these names, as written (the film quotes
+    the source, so a design change shows up)."""
+    src = (HERE.parent / "cad" / "config.py").read_text(encoding="utf-8").splitlines()
+    out = []
+    for name in names:
+        i = next(i for i, ln in enumerate(src) if ln.startswith(f"{name} = "))
+        value = getattr(C, name)
+        out.append([i + 1, src[i], f"{value:g}" if isinstance(value, (int, float)) else ""])
+    return out
+
+
 # --- Main --------------------------------------------------------------------------------
 
 
@@ -724,7 +896,11 @@ def main():
 
     keyframes, transfers, snaps, events = game_plan(start)
     ptracks = piece_tracks(keyframes, transfers, snaps, start)
-    n, frames, piece_frames = timeline(keyframes, ptracks)
+    for sh in SB.SHOTS:  # a piece the magnet snaps up outside the game moves too
+        if sh.get("snap") and sh["snap"][0] not in ptracks:
+            sq = sh["snap"][0]
+            ptracks[sq] = [list(pieces.placement(sq, start[sq][0])) for _ in keyframes]
+    n, frames, piece_frames = timeline(keyframes, ptracks, start)
     for e in events:  # the first film frame that shows each event (None: never on screen)
         e["frame"] = next(
             (
@@ -742,6 +918,22 @@ def main():
         report = budget_report()
         largest = max(export.bed_footprint(b)[0] for b in bodies)
         numbers.update(engineering_facts(report, largest))
+    cad_extras = {}
+    if getattr(SB, "EDGES", False):  # the CAD film: wireframe, drawings, BOM, source
+        bom = bill_of_materials(bodies)
+        numbers["edges"] = f"{meshes.edges:,}"
+        numbers["mass"] = f"{sum(r[2] for r in bom):,}"
+        numbers["bodies_arm"] = (
+            f"{sum(r[1] for r in bom if r[0] in ('shoulder', 'link1', 'link2', 'effector'))}"
+        )
+        cad_extras = {
+            "drawings": drawings(),
+            "bom": bom,
+            "code": code_lines(getattr(SB, "CODE", [])),
+            "edge_count": meshes.edges,
+            "balloons": getattr(SB, "BALLOONS", []),  # exploded-view balloons
+            "moves": getattr(SB, "MOVES", []),  # the game in notation, for the move list
+        }
 
     def resolved(t):
         """A graphic with its text filled in and its points resolved."""
@@ -800,6 +992,8 @@ def main():
         },
         "tracks": frames,
         "piece_tracks": piece_frames,
+        "wire": bool(getattr(SB, "EDGES", False)),  # wireframe and build channels
+        **cad_extras,
     }
     np.savez_compressed(OUT / "meshes.npz", **meshes.arrays)
     (OUT / "scene.json").write_text(json.dumps(scene))

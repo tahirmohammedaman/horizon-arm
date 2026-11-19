@@ -89,6 +89,14 @@ Phase 2:
    in `storyboard.py`.
 3. Optional: a 9:16 social cut, a few Cycles hero stills.
 
+## The main film: Anatomy (`video/films/anatomy.py`)
+
+Since 2026-11-19 the main film, and `make.py`'s default: 138.9 s, 16:9, the launch
+film's look told as a CAD model (see `video/README.md`). Six previews (tags
+`anatomy-preview-1` to `-6`), then the full-resolution render of preview 6 to
+`video/out/horizon-arm.mp4`. The launch film (v1) is `--film launch` and cuts to
+`video/out/horizon-arm-launch.mp4`.
+
 ## Second films (`video/films/`)
 
 Started 2026-11-18 (branch `film-two`). Two new films from the same pipeline, which
@@ -106,7 +114,8 @@ Both have stills and a low-res preview. Next:
 1. Watch the previews; tune timings, the type sizes on a phone (reset), and the
    x-ray orbit (derived, "coaxial").
 2. Pick palettes for good (`--palette` tries the others: cobalt, signal; lilac, sky).
-3. Final renders: `uv run video/make.py --film derived final` and `--film reset final`.
+3. Final renders: `uv run video/make.py --film derived final` and `--film reset final`
+   (`--film derived` and `--film reset` stay needed: the default is now anatomy).
 4. The reset shows every moved piece turned (up to 161°): see
    `docs/showcase/the-reset-and-the-knights.md`. A test case for the piece-rotation
    decision above.

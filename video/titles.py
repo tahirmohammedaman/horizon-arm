@@ -709,8 +709,86 @@ def board_ring(ctx, f, centre_m, radius_mm, n=64):
     return xy, depth
 
 
+@lru_cache(1)
+def piece_meshes():
+    """Piece body and cap meshes (metres, piece frame) by kind, from the film's export."""
+    m = np.load(FILM.scene / "meshes.npz")
+    out = {}
+    for key in m.files:
+        if key.startswith("piece_") and key.endswith("/v"):
+            kind = key.split("_")[1]
+            faces = m[key[:-2] + "/f"]
+            out.setdefault(kind, []).append((m[key], faces))
+    return out
+
+
+def piece_pose(ctx, p, f):
+    track = ctx.scene["piece_tracks"].get(p["id"])
+    return track[f] if track else p["pose"]
+
+
+def occlude(layer, ctx, f, centre_m, reach_mm=140.0):
+    """Hide the parts of a graphic lying on the board that the pieces stand in front of.
+
+    Each nearby piece's real mesh is projected to a silhouette; a pixel inside it is
+    hidden if the board behind that pixel is farther from the camera than the piece
+    (so a ring round the king shows in front of it and disappears behind it)."""
+    paths = ctx.paths
+    if paths["ortho"][f] > 0:
+        return layer
+    w, h = layer.size
+    pos, rot = paths["pos"][f], paths["rot"][f]
+    k = paths["lens"][f] / cameras.SENSOR
+    aspect = w / h
+    # depth of the board plane under every pixel (camera looks along -z)
+    u = (np.arange(w) + 0.5) / w
+    v = (np.arange(h) + 0.5) / h
+    cx = (u[None, :] - 0.5) / k
+    cy = -(v[:, None] - 0.5) / (k * aspect)
+    dir_z = rot[2, 0] * cx + rot[2, 1] * cy - rot[2, 2]  # world z of the ray (camera z = -1)
+    board_z = centre_m[2]
+    with np.errstate(divide="ignore", invalid="ignore"):
+        board_depth = np.where(dir_z < -1e-6, (board_z - pos[2]) / dir_z, np.inf)
+    hidden = np.zeros((h, w), bool)
+    meshes = piece_meshes()
+    for p in ctx.scene["pieces"]:
+        x, y, z, rz = piece_pose(ctx, p, f)
+        if (
+            math.hypot(x * cameras.M - centre_m[0], y * cameras.M - centre_m[1])
+            > reach_mm * cameras.M
+        ):
+            continue
+        c, sn = math.cos(math.radians(rz)), math.sin(math.radians(rz))
+        sil = Image.new("L", (w, h), 0)
+        d = ImageDraw.Draw(sil)
+        for verts, faces in meshes[p["kind"]]:
+            world = np.stack(
+                [
+                    c * verts[:, 0] - sn * verts[:, 1] + x * cameras.M,
+                    sn * verts[:, 0] + c * verts[:, 1] + y * cameras.M,
+                    verts[:, 2] + z * cameras.M,
+                ],
+                1,
+            )
+            xy, depth = ctx.screen(world, f)
+            if (depth <= 0).any():
+                continue
+            for tri in xy[faces]:
+                d.polygon([tuple(q) for q in tri], fill=255)
+        _, base_depth = ctx.screen(np.array([[x, y, z]]) * cameras.M, f)
+        hidden |= (np.asarray(sil) > 0) & (board_depth > base_depth[0])
+    if not hidden.any():
+        return layer
+    mask = Image.fromarray((hidden * 255).astype(np.uint8), "L")
+    mask = mask.filter(ImageFilter.GaussianBlur(max(0.6, 1.2 * ctx.s)))
+    alpha = np.asarray(layer.getchannel("A"), np.float32) * (1 - np.asarray(mask) / 255.0)
+    layer.putalpha(Image.fromarray(alpha.astype(np.uint8), "L"))
+    return layer
+
+
 def style_mark(out, g, t, dur, f, ctx, color=ORANGE, label=True):
-    """A ring drawn round a square on the board, pulsing, with its label."""
+    """A ring drawn round a square on the board, pulsing, with its label. The pieces
+    in front of the ring hide it (occlude)."""
     s = ctx.s
     if t < 0:
         return
@@ -722,15 +800,17 @@ def style_mark(out, g, t, dur, f, ctx, color=ORANGE, label=True):
     draw_n = max(2, round(len(xy) * ramp(t, 0, 0.55, smooth)))
     a = 1 - e
     pts = list(map(tuple, xy[:draw_n]))
-    polyline(out, pts, 2.6 * s, color, a, closed=draw_n == len(xy))
+    layer = Image.new("RGBA", out.size, (0, 0, 0, 0))
+    polyline(layer, pts, 2.6 * s, color, a, closed=draw_n == len(xy))
     for k in range(2):
         pulse = (t * 1.1 + k * 0.5) % 1.0
         if t > 0.4:
             cxy = xy.mean(0)
             grown = cxy + (xy - cxy) * (1 + 0.9 * expo(pulse))
             polyline(
-                out, list(map(tuple, grown)), 1.5 * s, color, a * (1 - pulse) * 0.7, closed=True
+                layer, list(map(tuple, grown)), 1.5 * s, color, a * (1 - pulse) * 0.7, closed=True
             )
+    out.alpha_composite(occlude(layer, ctx, f, c))
     if label and g["text"]:
         right = xy[np.argmax(xy[:, 0])]
         lp = ramp(t, 0.35, 0.5)
@@ -1225,9 +1305,10 @@ STYLES = {
 @lru_cache(1)
 def styles():
     """The launch film's styles plus the other films' (imported late: they use the helpers here)."""
+    import titles_cad
     import titles_films
 
-    return {**STYLES, **titles_films.STYLES}
+    return {**STYLES, **titles_films.STYLES, **titles_cad.STYLES}
 
 
 # --- Frames ----------------------------------------------------------------------------------

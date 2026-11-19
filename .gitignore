@@ -18,5 +18,9 @@ video/out/
 video/music/*
 !video/music/README.md
 
+# Earlier editions of the films: renders and source copies, never overwritten
+# (the sources are also tagged in git, e.g. anatomy-preview-1)
+video/archive/
+
 # The unzipped render pack and its outputs (frames, MP4, logs), ~4 GB
 horizon-arm-film/
