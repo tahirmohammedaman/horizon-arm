@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 HERE="$PWD"
+export HORIZON_FILM=launch  # the pack holds the launch film; the scripts' default is anatomy
 BLENDER="${BLENDER:-blender}"
 # Hybrid-graphics laptops: render on the NVIDIA GPU (NO_PRIME=1 turns this off).
 if command -v nvidia-smi >/dev/null 2>&1 && [ -z "$NO_PRIME" ]; then

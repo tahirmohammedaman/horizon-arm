@@ -1,17 +1,27 @@
-# The launch film
+# The films
 
-A 70-second product film of horizon-arm, rendered in Blender from the CAD in
-`cad/`. The arm plays the finale of Morphy's Opera Game (Paris, 1858), the most
-famous back-rank mate: 16. Qb8+!! Nxb8 17. Rd8#. Its moves use the real kinematics,
-so re-running the pipeline after a design change films the new design.
+The main film is ***Anatomy*** (`films/anatomy.py`, 138.9 s, 16:9), rendered in Blender
+from the CAD in `cad/`. It has the launch film's look, told as what the machine is
+underneath, a parametric CAD model. The source types itself, the machine prints itself
+out of its own B-rep wireframe, it explodes into a long exploded view with balloons and
+the bill of materials, six manufacturing drawings plot themselves from the real
+hidden-line projections, and the arm plays the Opera Game (Morphy, Paris 1858) from move
+13 to the back-rank mate, 17. Rd8#. Every number, edge and move comes from the CAD and
+the real kinematics, so re-running the pipeline after a design change films the new design.
+
+`make.py` makes it by default (it builds in `video/build/anatomy/`):
 
 ```sh
-uv run video/make.py stills     # one frame per shot -> video/build/stills.jpg   (~30 s)
-uv run video/make.py preview    # 960x540 film      -> video/build/preview.mp4 (~20 min)
-uv run video/make.py final      # 1920x1080 film    -> video/out/horizon-arm.mp4 (hours)
+uv run video/make.py stills     # one frame per shot -> video/build/anatomy/stills.jpg (~30 s)
+uv run video/make.py preview    # 960x540 film -> video/build/anatomy/preview.mp4 (~25 min)
+uv run video/make.py final      # 1920x1080 film -> video/out/horizon-arm.mp4 (hours)
 uv run video/make.py edit --quality final   # re-cut only (text or music changed)
-uv run video/make.py pack       # zip to render on another machine with only Blender
 ```
+
+The first film, the 70-second **launch film** (v1, `storyboard.py`, below), is
+`--film launch`: `uv run video/make.py --film launch final` cuts
+`video/out/horizon-arm-launch.mp4`, and `--film launch pack` zips it to render on
+another machine with only Blender.
 
 Options: `--frames A-B` renders part of the film, `--at 400,1200` picks still
 frames, `--music FILE` / `--no-music`, `--skip-export` reuses the last CAD export.
@@ -75,7 +85,10 @@ Rendered frames are cached per quality and cleared automatically when the scene
 or the Blender scripts change. An interrupted render resumes. To look around the
 scene, open `video/build/horizon-arm.blend` in Blender (written by every render).
 
-## The film
+## The launch film (v1)
+
+A 70-second product film, `--film launch`. The arm plays the finale of the Opera Game,
+the most famous back-rank mate: 16. Qb8+!! Nxb8 17. Rd8#.
 
 | Time | Shot | What it shows |
 |---|---|---|
@@ -112,10 +125,12 @@ scene, open `video/build/horizon-arm.blend` in Blender (written by every render)
 
 ## More films
 
-The pipeline makes more than one film. The launch film is the default and keeps
-its paths (`storyboard.py`, `build/`, `out/horizon-arm.mp4`); every other film is a
-storyboard in `films/<name>.py`, picked with `--film`, built in `build/<name>/` and
-cut to `out/horizon-arm-<name>.mp4` (`film.py` holds the rule).
+The pipeline makes more than one film, picked with `--film`. The main film,
+anatomy, is the default: it builds in `build/anatomy/` and cuts to `out/horizon-arm.mp4`.
+The launch film keeps its storyboard (`storyboard.py`) and its build folder (`build/`)
+and cuts to `out/horizon-arm-launch.mp4`. Every other film is a storyboard in
+`films/<name>.py`, built in `build/<name>/` and cut to `out/horizon-arm-<name>.mp4`
+(`film.py` holds the rule).
 
 ```sh
 uv run video/make.py --film derived stills       # the technical film, 16:9
@@ -125,10 +140,10 @@ uv run video/make.py --film derived --palette cobalt stills   # try another pale
 
 | Film | Storyboard | Length | What it is |
 |---|---|---|---|
-| launch | `storyboard.py` | 69.5 s, 16:9 | The product launch: dark studio, orange horizon, the Opera Game mate |
+| **anatomy** (main) | `films/anatomy.py` | 138.9 s, 16:9 | *Anatomy*: the launch film's look, told as a CAD model. The source types itself, the machine prints itself out of its own B-rep wireframe, a long exploded view with balloons and the bill of materials, six detail drawings plotted from hidden-line projections, and the Opera Game from move 13 with all five captures shown |
+| launch | `storyboard.py` | 69.5 s, 16:9 | The product launch (v1): dark studio, orange horizon, the Opera Game mate |
 | derived | `films/derived.py` | 68.5 s, 16:9 | *Derived, not chosen*: the engineering, one decision and one computed number per shot, drawn like a blueprint |
 | reset | `films/reset.py` | 34.8 s, 9:16 | *Reset*: after the mate, the arm puts all the pieces back (18 moves), seen from its own camera in daylight |
-| anatomy | `films/anatomy.py` | 138.9 s, 16:9 | *Anatomy* (preview, in progress): the launch film's look, told as a CAD model. The source types itself, the machine prints itself out of its own B-rep wireframe, a long exploded view with balloons and the bill of materials, six detail drawings plotted from hidden-line projections, and the Opera Game from move 13 with all five captures shown |
 
 The pitches behind the two new films are in [`pitches.md`](pitches.md).
 
@@ -217,7 +232,8 @@ The file is regenerated by each run, so Save As elsewhere to keep your own chang
 
 ## Rendering on another machine
 
-`uv run video/make.py pack` writes `video/out/horizon-arm-film.zip`: the exported
+`uv run video/make.py --film launch pack` writes `video/out/horizon-arm-film.zip` (the
+launch film only, for now): the exported
 scene and motion, the final titles, the Blender scripts, the music (if any) and
 two launchers. The other machine needs **only Blender 5.x**: unzip, then run
 `render.bat` (Windows) or `./render.sh` (Linux). It renders the 2085 final
@@ -225,15 +241,19 @@ frames (resumable) and cuts `horizon-arm.mp4` next to the launchers. The pack's
 `README.txt` covers picking the NVIDIA GPU on a hybrid-graphics laptop.
 
 Re-make the pack after any CAD or storyboard change; it is a snapshot. The
-full repo also works there (`uv sync`, then `make.py final`), since `make.py`
+full repo also works there (`uv sync`, then `make.py final`, for any film), since `make.py`
 finds Blender on PATH, in `BLENDER`, or under Program Files on Windows, and the
 title font ships in `video/fonts/` (SIL OFL, see `OFL.txt`).
 
 ## Running it here
 
 - On the Windows / RTX 4060 laptop (the dev machine since 2026-11-18), `make.py`
-  finds Blender 5.3 under Program Files. A final launch-film frame takes about
-  2.1 s (see `docs/showcase/it-wasnt-the-gpu.md` for why it varies by shot).
+  finds Blender 5.3 under Program Files. A final frame takes about 2.95 s for
+  anatomy (4167 frames, 3.4 h) and 2.1 s for the launch film; see
+  `docs/showcase/it-wasnt-the-gpu.md` for why it varies by shot, and when the GPU
+  itself slowed down.
+- If the cut is stopped (the anatomy final's was, once, when memory ran low), the
+  frames are kept: `make.py edit --quality final` re-cuts in about 4 minutes.
 - On the old Fedora Silverblue laptop, Blender was the Flatpak (set
   `BLENDER="flatpak run org.blender.Blender"`), whose sandbox does not see the
   host's /tmp, so all intermediate files live in `video/build/` (gitignored).

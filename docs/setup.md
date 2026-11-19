@@ -89,7 +89,7 @@ check the release notes and run every script.
   works where `group_by()` does not separate them.
 - `mirror(shape, Plane.YZ)` gives the other-handed copy of a part.
 
-## Blender (the launch film)
+## Blender (the films)
 
 - Blender 5.3 is installed in `C:\Program Files\Blender Foundation\Blender 5.3`.
   `video/make.py` uses the `BLENDER` environment variable, else `blender` on

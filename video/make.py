@@ -1,16 +1,17 @@
-"""Make the launch film: CAD -> Blender -> MP4, in one command.
+"""Make the films: CAD -> Blender -> MP4, in one command.
 
-    uv run video/make.py stills             # one frame per shot -> video/build/stills.jpg (~1 min)
-    uv run video/make.py preview            # 960x540 film -> video/build/preview.mp4
+    uv run video/make.py stills             # one frame per shot -> video/build/anatomy/stills.jpg
+    uv run video/make.py preview            # 960x540 film -> video/build/anatomy/preview.mp4
     uv run video/make.py final              # 1920x1080 film -> video/out/horizon-arm.mp4
     uv run video/make.py edit [--quality final]   # re-cut only: titles or music changed
-    uv run video/make.py pack               # zip for rendering elsewhere with only Blender
+    uv run video/make.py --film launch final     # the launch film (v1, storyboard.py)
+    uv run video/make.py --film launch pack      # zip it for rendering elsewhere with only Blender
     uv run video/make.py --film derived stills   # another film (video/films/<name>.py)
     uv run video/make.py studio             # a .blend to explore the design in, + renders
 
 Options:
-    --film NAME      which film (default: launch, the v1 film in storyboard.py); each
-                     film builds in its own folder and cuts to its own MP4 (film.py)
+    --film NAME      which film (default: anatomy, the main film); each film builds
+                     in its own folder and cuts to its own MP4 (film.py)
     --frames A-B     render only these frames (1-based); the cut needs them all
     --at F,F,...     stills at these frames instead of one per shot
     --music FILE     soundtrack (default: the first audio file in video/music/ for the
@@ -47,7 +48,7 @@ import film
 
 MUSIC = HERE / "music"
 AUDIO = (".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac")
-FILM = film.Film(film.LAUNCH)  # the film being made; main() sets it from --film
+FILM = film.Film(film.MAIN)  # the film being made; main() sets it from --film
 
 
 def run(cmd, what):
@@ -180,7 +181,7 @@ def pack(a):
     """video/out/horizon-arm-film.zip: scene, final titles, Blender scripts, launchers.
     The layout mirrors the repo, so the scripts run unchanged. Launch film only."""
     if FILM.name != film.LAUNCH:
-        raise SystemExit("pack makes the launch film only; render other films here with make.py")
+        raise SystemExit("pack makes the launch film only (--film launch pack); render others here")
     BUILD = FILM.build
     out = HERE / "out" / "horizon-arm-film.zip"
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -224,7 +225,7 @@ def main():
     p.add_argument(
         "command", choices=("stills", "preview", "final", "edit", "export", "pack", "studio")
     )
-    p.add_argument("--film", default=film.LAUNCH, choices=film.names())
+    p.add_argument("--film", default=film.MAIN, choices=film.names())
     p.add_argument("--quality", choices=("preview", "final"), default="preview")
     p.add_argument("--palette", help="try one of the film's PALETTES instead of its PALETTE")
     p.add_argument("--frames")
@@ -241,6 +242,7 @@ def main():
     py = [sys.executable]
 
     if a.command == "studio":  # not a film: see blender/studio.py
+        os.environ[film.ENV] = film.LAUNCH  # it uses the launch film's exploded view
         run([*py, str(HERE / "studio_export.py")], "export CAD for the studio")
         run(blender("studio.py", "--render"), "build the studio and render its cameras")
         print("studio: video/build/studio/horizon-arm-studio.blend, renders in renders/")

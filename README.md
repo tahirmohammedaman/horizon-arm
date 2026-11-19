@@ -36,8 +36,8 @@ uv run cad/budget.py                 # masses, torque, speed, stiffness, camera,
 uv run cad/export.py                 # STL + STEP of every printed body -> cad/out/
 ```
 
-The launch film is rendered from the same CAD in Blender: `uv run video/make.py preview`
-(see [video/README.md](video/README.md)). To explore the design in Blender yourself (every
+The film, *Anatomy*, is rendered from the same CAD in Blender: `uv run video/make.py preview`
+(see [video/README.md](video/README.md); the first, shorter launch film is `--film launch`). To explore the design in Blender yourself (every
 assembly in its own collection, named cameras, an explode slider, a demo move on the
 timeline), run `uv run video/make.py studio` and open
 `video/build/studio/horizon-arm-studio.blend`.
@@ -87,7 +87,8 @@ cad/
   render.py        regenerates the pictures in docs/images
   viewer.py        show() wrapper with a helpful message when no viewer is open
 video/
-  storyboard.py    the launch film, shot by shot (cameras, titles, lights, the game)
+  films/           the films' storyboards; anatomy.py is the main film (the default)
+  storyboard.py    the launch film (v1), shot by shot (cameras, titles, lights, the game)
   export_scene.py  CAD -> meshes + frame-by-frame motion for Blender
   cameras.py       the camera paths, shared by Blender and the graphics
   titles.py        motion graphics as PNG frames (titles, callouts, HUD)
