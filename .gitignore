@@ -24,3 +24,6 @@ video/archive/
 
 # The unzipped render pack and its outputs (frames, MP4, logs), ~4 GB
 horizon-arm-film/
+
+# Local working notes
+CLAUDE.md

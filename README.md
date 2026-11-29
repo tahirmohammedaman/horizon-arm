@@ -4,8 +4,17 @@ A 3D-printed robot arm that plays chess against a human. A separate chess engine
 (Horizon) picks the moves, an overhead camera watches the board, and the arm moves
 the pieces with an electromagnet.
 
-This repo holds the **concept CAD** for now: parametric
-[build123d](https://github.com/gumyr/build123d) code, shown in the
+> **Status: in progress.** The concept design is done as parametric CAD and checked in code
+> (reach, masses, torque, fit). Nothing is print-ready yet, and firmware and vision are not
+> started. See the [roadmap](docs/roadmap.md).
+
+[![Anatomy, the horizon-arm film](docs/images/film-poster.jpg)](https://media.tahiraman.me/horizon-arm/horizon-arm-anatomy.mp4)
+
+**[Watch *Anatomy*](https://media.tahiraman.me/horizon-arm/horizon-arm-anatomy.mp4)** (2:19), rendered
+in Blender from this repo's CAD and kinematics. It shows the design, not a built robot.
+
+The chess engine is [Horizon](https://github.com/tahirmohammedaman/horizon). This repo holds the
+arm: parametric [build123d](https://github.com/gumyr/build123d) code, shown in the
 [OCP CAD Viewer](https://github.com/bernhard-42/vscode-ocp-cad-viewer).
 
 ![The arm carrying the g1 knight to f3](docs/images/hero.jpg)
@@ -64,6 +73,14 @@ uv run cad/shoulder.py                            # a single part on its own
 
 ## Layout
 
+- `cad/`: the design. Every dimension is in `config.py`; `assembly.py` poses the machine.
+- `video/`: the films, rendered from the CAD ([video/README.md](video/README.md)).
+- `docs/`: [design decisions](docs/design.md), [roadmap](docs/roadmap.md), [setup](docs/setup.md),
+  [stories from building it](docs/showcase/README.md).
+
+<details>
+<summary>Every file</summary>
+
 ```
 cad/
   config.py        every dimension, limit and colour (mm, degrees), plus the frame conventions
@@ -102,6 +119,8 @@ docs/
   roadmap.md       what comes next
 ```
 
+</details>
+
 Each part module has `printed()` (3D-printed bodies), `hardware()` (bought parts)
 and `build()` (both, as a labelled `Compound` in the part's own frame).
 `assembly.py` places the parts by joint angle and lift.
@@ -119,3 +138,7 @@ and `build()` (both, as a labelled `Compound` in the part's own frame).
 | Camera | 680 mm above the deck, 6 mm lens, about 4 px/mm |
 | Deck | 475 × 646 mm |
 | Largest printed part | 195 mm (fits a 220 mm bed) |
+
+## License
+
+[MIT](LICENSE). The fonts in `cad/fonts` and `video/fonts` keep their own licences.
